@@ -1,21 +1,17 @@
 'use client'
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { enregistrerTrodAngine } from '@/app/actions/trod-angine'
+import { useHeureEtPharmacien } from '@/lib/use-heure-et-pharmacien'
 import {
   ANTIBIOTIQUES,
-  BLOCS,
   CRITERES_EXCLUSION,
   CRITERES_MAC_ISAAC,
   ETAPES_TROD,
   LIBELLES_ALLERGIE,
   SIGNES_GRAVITE,
   antibiotiquesProposes,
-  basculerBloc,
-  blocsEffectifs,
-  blocsProposes,
   bonDisponible,
   changerAge,
   changerAllergie,
@@ -23,7 +19,6 @@ import {
   changerMesure,
   doseEnTexte,
   indicationMacIsaac,
-  pointAgeManuelRequis,
   pointAgeMacIsaac,
   scoreMacIsaac,
   nombreCriteresExclusion,
@@ -40,6 +35,7 @@ import {
   type MesuresTrod,
   type PatientTrod,
   type ResultatTrod,
+  type Sexe,
   type TypeBon,
 } from '@/lib/trod-angine'
 import { useEnregistrementAuto } from '@/lib/use-enregistrement-auto'
@@ -48,8 +44,16 @@ import { useEcranAllume } from '@/lib/use-ecran-allume'
 import { ouvrirDocumentDansOnglet } from '@/lib/ouvrir-document-onglet'
 import { imprimerPdf, telechargerPdf } from '@/lib/pdf-sortie'
 import { useToast } from '@/components/ui/toast-provider'
-import { ChampLigne, ChampTexte, IndicateurEnregistrement } from '@/components/bpm-saisie'
-import { CLASSE_BOUTON_PRIMAIRE, CLASSE_BOUTON_SECONDAIRE, CLASSE_FOCUS, Icone } from '@/components/entretien-ui'
+import { ChampLigne, ChampTexte } from '@/components/bpm-saisie'
+import { CLASSE_BOUTON_SECONDAIRE } from '@/components/entretien-ui'
+import {
+  Bandeau,
+  BoutonsDocument,
+  CadreSaisie,
+  LigneCase,
+  LigneChoix,
+  type ModePdf,
+} from '@/components/trod-saisie-ui'
 
 const SELECTEUR_FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
@@ -67,11 +71,9 @@ function sabonnerSansChangement() {
 export function TrodAngineSaisie({
   ficheId,
   initial,
-  identiteRenseignee,
 }: {
   ficheId: string
   initial: DonneesTrodAngine
-  identiteRenseignee: boolean
 }) {
   const router = useRouter()
   const toast = useToast()
@@ -87,8 +89,17 @@ export function TrodAngineSaisie({
     enregistrerTrodAngine(ficheId, d)
   )
 
+  // Heure du jour et dernier nom de pharmacien saisi, repris d'une fiche à l'autre.
+  useHeureEtPharmacien(donnees.patient.heure, donnees.pharmacien, (heure, pharmacien) =>
+    modifier((d) => ({
+      ...d,
+      patient: { ...d.patient, heure: d.patient.heure || heure },
+      pharmacien: d.pharmacien || pharmacien,
+    }))
+  )
+
   // TROD positif sans allergie renseignée : « pas d'allergie » (amoxicilline) est
-  // présélectionnée, pour que compte rendu et bon se remplissent sans autre clic.
+  // présélectionnée, pour que l'attestation et le bon se remplissent sans autre clic.
   // Concerne aussi les fiches ouvertes avant cette règle. Le pharmacien peut changer.
   const sansAllergie = donnees.trod === 'positif' && donnees.allergie === null
   useEffect(() => {
@@ -109,7 +120,6 @@ export function TrodAngineSaisie({
   }, [])
 
   const etape = ETAPES_TROD[index]
-  const estDerniere = index === ETAPES_TROD.length - 1
 
   useEffect(() => {
     titreRef.current?.focus()
@@ -136,7 +146,7 @@ export function TrodAngineSaisie({
       return
     }
     signalerNavigation()
-    router.push('/trod-angine')
+    router.push('/trod')
   }
 
   function surKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -159,12 +169,7 @@ export function TrodAngineSaisie({
 
   function changerPatient(cle: keyof PatientTrod, valeur: string) {
     if (cle === 'age') return modifier((d) => changerAge(d, valeur))
-    const propre =
-      cle === 'secu'
-        ? valeur.replace(/\D/g, '').slice(0, 15)
-        : cle === 'poids'
-          ? valeur.replace(/[^\d.,]/g, '').slice(0, 6)
-          : valeur
+    const propre = cle === 'poids' ? valeur.replace(/[^\d.,]/g, '').slice(0, 6) : valeur
     modifier((d) => ({ ...d, patient: { ...d.patient, [cle]: propre } }))
   }
 
@@ -221,237 +226,83 @@ export function TrodAngineSaisie({
 
   if (!monte) return null
 
-  const contenu = (
-    <div
-      ref={conteneurRef}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={idTitre}
-      onKeyDown={surKeyDown}
-      className="fixed inset-0 z-50 flex flex-col bg-bg"
+  return (
+    <CadreSaisie
+      conteneurRef={conteneurRef}
+      titreRef={titreRef}
+      idTitre={idTitre}
+      sousTitre="TROD angine"
+      nomPatient={nomPatient}
+      statut={statut}
+      onReessayer={() => void sauvegarder()}
+      onQuitter={() => void quitter()}
+      sortie={sortie}
+      etapes={ETAPES_TROD}
+      index={index}
+      onPrecedent={() => aller(index - 1)}
+      onSuivant={() => aller(index + 1)}
+      surKeyDown={surKeyDown}
     >
-      <header className="shrink-0 border-b border-border bg-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-8">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-2">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate text-[13px] font-semibold text-ink">{nomPatient}</p>
-              <p className="truncate text-[12px] text-muted">TROD angine</p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <IndicateurEnregistrement statut={statut} onReessayer={() => void sauvegarder()} />
-              <button
-                type="button"
-                onClick={() => void quitter()}
-                aria-disabled={sortie}
-                className={`flex min-h-11 items-center rounded-xl border border-border bg-surface px-3.5 text-[13px] font-semibold text-ink aria-disabled:opacity-60 ${CLASSE_FOCUS}`}
-              >
-                {sortie ? 'Enregistrement…' : 'Quitter'}
-              </button>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <p className="shrink-0 text-[13px] font-semibold tabular-nums text-ink">
-              {index + 1} / {ETAPES_TROD.length}
-            </p>
-            <div aria-hidden="true" className="flex min-w-0 flex-1 gap-1">
-              {ETAPES_TROD.map((e, i) => (
-                <span
-                  key={e.id}
-                  className={`h-2 min-w-0 flex-1 rounded-full ${i === index ? 'bg-primary' : i < index ? 'bg-green' : 'bg-track'}`}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      </header>
+      {etape.id === 'patient' && <EtapePatient patient={donnees.patient} onChanger={changerPatient} />}
 
-      <p role="status" aria-live="polite" className="sr-only">
-        Étape {index + 1} sur {ETAPES_TROD.length} : {etape.titre}
-      </p>
-
-      <div data-defilement className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
-          <h2
-            id={idTitre}
-            ref={titreRef}
-            tabIndex={-1}
-            className="text-balance text-[20px] font-bold leading-snug text-ink focus:outline-none"
-          >
-            {etape.titre}
-          </h2>
-
-          {etape.id === 'patient' && <EtapePatient patient={donnees.patient} onChanger={changerPatient} />}
-
-          {etape.id === 'macisaac' && (
-            <EtapeMacIsaac
-              donnees={donnees}
-              onBasculer={basculerCritereMacIsaac}
-              onAgeManuel={(valeur) => modifier((d) => ({ ...d, macisaac: { ...d.macisaac, age_manuel: valeur } }))}
-            />
-          )}
-
-          {etape.id === 'gravite' && (
-            <EtapeGravite
-              donnees={donnees}
-              onMesure={changerLaMesure}
-              onBasculer={basculerGravite}
-              onPrecision={(v) => modifier((d) => ({ ...d, gravite_precision: v }))}
-              onAllerDocuments={() => aller(INDEX_DOCUMENTS)}
-            />
-          )}
-
-          {etape.id === 'exclusions' && (
-            <EtapeExclusions
-              donnees={donnees}
-              onBasculer={basculerExclusion}
-              onAllerDocuments={() => aller(INDEX_DOCUMENTS)}
-            />
-          )}
-
-          {etape.id === 'trod' && (
-            <EtapeTrod donnees={donnees} onChoisir={(trod) => modifier((d) => ({ ...d, trod }))} />
-          )}
-
-          {etape.id === 'antibiotique' && (
-            <EtapeAntibiotique
-              donnees={donnees}
-              onAllergie={(a) => modifier((d) => changerAllergie(d, a))}
-              onBon={(b) => modifier((d) => changerBon(d, b))}
-              onAntibiotique={(antibiotique) => modifier((d) => ({ ...d, antibiotique }))}
-            />
-          )}
-
-          {etape.id === 'documents' && (
-            <EtapeDocuments
-              donnees={donnees}
-              choix={{
-                onAllergie: (a) => modifier((d) => changerAllergie(d, a)),
-                onBon: (b) => modifier((d) => changerBon(d, b)),
-                onAntibiotique: (antibiotique) => modifier((d) => ({ ...d, antibiotique })),
-              }}
-              onAllerTrod={() => aller(ETAPES_TROD.findIndex((e) => e.id === 'trod'))}
-              onBasculerBloc={(id) => modifier((d) => basculerBloc(d, id))}
-              onPointsDivers={(v) => modifier((d) => ({ ...d, points_divers: v }))}
-              onChangerPatient={changerPatient}
-              onPharmacien={(v) => modifier((d) => ({ ...d, pharmacien: v }))}
-              identiteRenseignee={identiteRenseignee}
-              onSortie={(chemin, mode) => void sortiePdf(chemin, mode)}
-              pdfEnCours={pdfEnCours}
-            />
-          )}
-        </div>
-      </div>
-
-      <footer className="shrink-0 border-t border-border bg-surface px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-8">
-        <div className="mx-auto flex w-full max-w-2xl gap-2">
-          <button
-            type="button"
-            onClick={() => aller(index - 1)}
-            disabled={index === 0}
-            className={`${CLASSE_BOUTON_SECONDAIRE} min-h-14 flex-1`}
-          >
-            Précédent
-          </button>
-          {estDerniere ? (
-            <button
-              type="button"
-              onClick={() => void quitter()}
-              aria-disabled={sortie}
-              className={`${CLASSE_BOUTON_PRIMAIRE} min-h-14 flex-1 aria-disabled:opacity-50`}
-            >
-              {sortie ? 'Enregistrement…' : 'Terminer'}
-            </button>
-          ) : (
-            <button type="button" onClick={() => aller(index + 1)} className={`${CLASSE_BOUTON_PRIMAIRE} min-h-14 flex-1`}>
-              Suivant
-            </button>
-          )}
-        </div>
-      </footer>
-    </div>
-  )
-
-  return createPortal(contenu, document.body)
-}
-
-// --- Briques ---------------------------------------------------------------------------------
-
-// Bandeau d'information : le ton passe par le fond -soft et une icône (jamais
-// par une bordure latérale colorée, proscrite par DESIGN.md), pour que l'alerte
-// ne repose pas sur la seule couleur.
-function Bandeau({ ton, children }: { ton: 'alerte' | 'info' | 'ok'; children: ReactNode }) {
-  const fond = ton === 'alerte' ? 'bg-rec-soft' : ton === 'ok' ? 'bg-green-soft' : 'bg-primary-soft'
-  const icone = ton === 'alerte' ? 'alerte' : ton === 'ok' ? 'coche' : 'explication'
-  const teinteIcone = ton === 'alerte' ? 'text-rec' : ton === 'ok' ? 'text-green' : 'text-primary'
-  return (
-    <div role="status" className={`flex gap-3 rounded-2xl px-4 py-3 text-[13.5px] leading-snug text-ink ${fond}`}>
-      <Icone nom={icone} taille={18} className={`mt-px shrink-0 ${teinteIcone}`} />
-      <div className="min-w-0 flex-1">{children}</div>
-    </div>
-  )
-}
-
-function LigneCase({
-  libelle,
-  coche,
-  onBasculer,
-  detail,
-}: {
-  libelle: string
-  coche: boolean
-  onBasculer: () => void
-  detail?: string
-}) {
-  return (
-    <li className={`rounded-2xl shadow-card ${coche ? 'bg-primary-soft' : 'bg-surface'}`}>
-      <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-2xl px-3.5 py-3 text-[13.5px] leading-snug text-ink motion-safe:transition-colors motion-safe:active:bg-neutral-soft">
-        <input
-          type="checkbox"
-          checked={coche}
-          onChange={onBasculer}
-          className={`mt-0.5 size-5 shrink-0 accent-primary ${CLASSE_FOCUS}`}
+      {etape.id === 'macisaac' && (
+        <EtapeMacIsaac
+          donnees={donnees}
+          onBasculer={basculerCritereMacIsaac}
         />
-        <span>
-          {libelle}
-          {detail && <span className="mt-0.5 block text-[12.5px] text-muted">{detail}</span>}
-        </span>
-      </label>
-    </li>
-  )
-}
+      )}
 
-function LigneChoix({
-  nom,
-  libelle,
-  detail,
-  coche,
-  onChoisir,
-  info,
-}: {
-  nom: string
-  libelle: string
-  detail?: string
-  coche: boolean
-  onChoisir: () => void
-  info?: string | null
-}) {
-  return (
-    <li className={`rounded-2xl shadow-card ${coche ? 'bg-primary-soft' : 'bg-surface'}`}>
-      <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-2xl px-3.5 py-3 text-[13.5px] leading-snug text-ink motion-safe:transition-colors motion-safe:active:bg-neutral-soft">
-        <input
-          type="radio"
-          name={nom}
-          checked={coche}
-          onChange={onChoisir}
-          className={`mt-0.5 size-5 shrink-0 accent-primary ${CLASSE_FOCUS}`}
+      {etape.id === 'gravite' && (
+        <EtapeGravite
+          donnees={donnees}
+          onMesure={changerLaMesure}
+          onBasculer={basculerGravite}
+          onPrecision={(v) => modifier((d) => ({ ...d, gravite_precision: v }))}
+          onAllerDocuments={() => aller(INDEX_DOCUMENTS)}
         />
-        <span>
-          <span className="font-semibold">{libelle}</span>
-          {detail && <span className="mt-0.5 block text-muted">{detail}</span>}
-          {info && <span className="mt-1 block font-semibold text-primary-dark">{info}</span>}
-        </span>
-      </label>
-    </li>
+      )}
+
+      {etape.id === 'exclusions' && (
+        <EtapeExclusions
+          donnees={donnees}
+          onBasculer={basculerExclusion}
+          onAllerDocuments={() => aller(INDEX_DOCUMENTS)}
+        />
+      )}
+
+      {etape.id === 'trod' && (
+        <EtapeTrod
+          donnees={donnees}
+          onChoisir={(trod) => modifier((d) => ({ ...d, trod }))}
+          onTest={(cle, valeur) => modifier((d) => ({ ...d, test: { ...d.test, [cle]: valeur } }))}
+        />
+      )}
+
+      {etape.id === 'antibiotique' && (
+        <EtapeAntibiotique
+          donnees={donnees}
+          onAllergie={(a) => modifier((d) => changerAllergie(d, a))}
+          onBon={(b) => modifier((d) => changerBon(d, b))}
+          onAntibiotique={(antibiotique) => modifier((d) => ({ ...d, antibiotique }))}
+        />
+      )}
+
+      {etape.id === 'documents' && (
+        <EtapeDocuments
+          donnees={donnees}
+          choix={{
+            onAllergie: (a) => modifier((d) => changerAllergie(d, a)),
+            onBon: (b) => modifier((d) => changerBon(d, b)),
+            onAntibiotique: (antibiotique) => modifier((d) => ({ ...d, antibiotique })),
+          }}
+          onAllerTrod={() => aller(ETAPES_TROD.findIndex((e) => e.id === 'trod'))}
+          onPointsDivers={(v) => modifier((d) => ({ ...d, points_divers: v }))}
+          onPharmacien={(v) => modifier((d) => ({ ...d, pharmacien: v }))}
+          onSortie={(chemin, mode) => void sortiePdf(chemin, mode)}
+          pdfEnCours={pdfEnCours}
+        />
+      )}
+    </CadreSaisie>
   )
 }
 
@@ -464,28 +315,47 @@ function EtapePatient({
   patient: PatientTrod
   onChanger: (cle: keyof PatientTrod, valeur: string) => void
 }) {
+  const age = patient.age === '' ? null : Number(patient.age)
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <ChampLigne label="Nom" valeur={patient.nom} onChanger={(v) => onChanger('nom', v)} autoComplete="off" />
         <ChampLigne label="Prénom" valeur={patient.prenom} onChanger={(v) => onChanger('prenom', v)} autoComplete="off" />
       </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-[13px] font-semibold text-ink">Sexe</legend>
+        <ul className="grid grid-cols-2 gap-2">
+          {(['femme', 'homme'] as Sexe[]).map((sexe) => (
+            <LigneChoix
+              key={sexe}
+              nom="sexe"
+              libelle={sexe === 'femme' ? 'Femme' : 'Homme'}
+              coche={patient.sexe === sexe}
+              onChoisir={() => onChanger('sexe', sexe)}
+            />
+          ))}
+        </ul>
+      </fieldset>
       <div className="grid grid-cols-2 gap-3">
         <ChampLigne label="Âge (ans)" valeur={patient.age} onChanger={(v) => onChanger('age', v)} inputMode="numeric" />
         <ChampLigne label="Poids (kg)" valeur={patient.poids} onChanger={(v) => onChanger('poids', v)} inputMode="decimal" />
       </div>
       <p className="-mt-1 text-[12.5px] leading-snug text-muted">
-        Le poids sert à calculer la dose de l’antibiotique chez l’enfant. L’âge coche « âge &lt; 10 ans » parmi les
-        critères d’exclusion.
+        Le poids sert à calculer la dose de l’antibiotique chez l’enfant. L’âge donne le point d’âge du score de Mac Isaac
+        et l’année de naissance de l’attestation ; il coche « âge &lt; 10 ans » parmi les critères d’exclusion.
       </p>
-      <ChampLigne
-        label="N° de Sécurité sociale (15 chiffres)"
-        valeur={patient.secu}
-        onChanger={(v) => onChanger('secu', v)}
-        inputMode="numeric"
-      />
-      <ChampLigne label="Médecin traitant" valeur={patient.medecin} onChanger={(v) => onChanger('medecin', v)} />
-      <ChampLigne label="Date" type="date" valeur={patient.date} onChanger={(v) => onChanger('date', v)} />
+      {age !== null && age < 18 && (
+        <ChampLigne
+          label="Patient mineur : autorisation donnée par (nom du parent)"
+          valeur={patient.autorisation}
+          onChanger={(v) => onChanger('autorisation', v)}
+          autoComplete="off"
+        />
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <ChampLigne label="Date" type="date" valeur={patient.date} onChanger={(v) => onChanger('date', v)} />
+        <ChampLigne label="Heure" type="time" valeur={patient.heure} onChanger={(v) => onChanger('heure', v)} />
+      </div>
     </div>
   )
 }
@@ -493,17 +363,14 @@ function EtapePatient({
 function EtapeMacIsaac({
   donnees,
   onBasculer,
-  onAgeManuel,
 }: {
   donnees: DonneesTrodAngine
   onBasculer: (id: IdCritereMacIsaac) => void
-  onAgeManuel: (valeur: 0 | 1) => void
 }) {
   const score = scoreMacIsaac(donnees)
   const indication = indicationMacIsaac(donnees)
   const age = ageEnAnnees(donnees)
   const pointAge = pointAgeMacIsaac(donnees)
-  const manuel = pointAgeManuelRequis(donnees)
 
   return (
     <div className="flex flex-col gap-4">
@@ -527,31 +394,13 @@ function EtapeMacIsaac({
           Point d’âge
         </h3>
         {age === null ? (
-          <Bandeau ton="info">Âge non renseigné : revenez à la première étape pour calculer le score.</Bandeau>
-        ) : manuel ? (
-          <>
-            <p className="text-[12.5px] leading-snug text-muted">
-              La fiche HAS ne donne un point d’âge que pour 15 à 44 ans (0) et à partir de 45 ans (−1). Pour {age} ans, à
-              vous de choisir.
-            </p>
-            <ul className="flex flex-col gap-2">
-              <LigneChoix
-                nom="age-macisaac"
-                libelle="0 point"
-                coche={donnees.macisaac.age_manuel === 0}
-                onChoisir={() => onAgeManuel(0)}
-              />
-              <LigneChoix
-                nom="age-macisaac"
-                libelle="+1 point"
-                coche={donnees.macisaac.age_manuel === 1}
-                onChoisir={() => onAgeManuel(1)}
-              />
-            </ul>
-          </>
+          <Bandeau ton="info">
+            Âge non renseigné (ou moins de 3 ans) : revenez à la première étape pour calculer le score.
+          </Bandeau>
         ) : (
           <p className="text-[13.5px] text-ink">
-            {age} ans : <span className="font-semibold">{pointAge === 0 ? '0 point' : `${pointAge} point`}</span>
+            {age} ans (protocole FSPP : +1 de 3 à 15 ans, 0 de 15 à 44 ans, −1 dès 45 ans) :{' '}
+            <span className="font-semibold">{pointAge === 0 ? '0 point' : `${(pointAge ?? 0) > 0 ? '+' : ''}${pointAge} point`}</span>
           </p>
         )}
       </section>
@@ -612,13 +461,13 @@ function EtapeGravite({
       {nb > 0 ? (
         <Bandeau ton="alerte">
           <p className="font-bold">Signe de gravité : orienter le patient vers un médecin en urgence.</p>
-          <p className="mt-1">Le bloc 5 du compte rendu sera coché. Vous pouvez passer directement aux documents.</p>
+          <p className="mt-1">Le patient est à adresser à un médecin en urgence, sans TROD à l’officine. Vous pouvez passer directement aux documents.</p>
           <button
             type="button"
             onClick={onAllerDocuments}
             className={`${CLASSE_BOUTON_SECONDAIRE} mt-2 min-h-11`}
           >
-            Aller au compte rendu
+            Aller aux documents
           </button>
         </Bandeau>
       ) : (
@@ -653,9 +502,9 @@ function EtapeExclusions({
           <p className="font-bold">
             {nb} critère{nb > 1 ? 's' : ''} d’exclusion : conseiller de consulter son médecin traitant dans les 24 h.
           </p>
-          <p className="mt-1">Le bloc 4 du compte rendu sera coché, sans antibiotique délivré.</p>
+          <p className="mt-1">Pas de prise en charge en officine : aucun antibiotique ne sera délivré.</p>
           <button type="button" onClick={onAllerDocuments} className={`${CLASSE_BOUTON_SECONDAIRE} mt-2 min-h-11`}>
-            Aller au compte rendu
+            Aller aux documents
           </button>
         </Bandeau>
       ) : (
@@ -665,7 +514,15 @@ function EtapeExclusions({
   )
 }
 
-function EtapeTrod({ donnees, onChoisir }: { donnees: DonneesTrodAngine; onChoisir: (r: ResultatTrod) => void }) {
+function EtapeTrod({
+  donnees,
+  onChoisir,
+  onTest,
+}: {
+  donnees: DonneesTrodAngine
+  onChoisir: (r: ResultatTrod) => void
+  onTest: (cle: 'marque' | 'lot' | 'peremption', valeur: string) => void
+}) {
   const bloque = nombreSignesGravite(donnees) > 0 || nombreCriteresExclusion(donnees) > 0
   return (
     <div className="flex flex-col gap-4">
@@ -675,25 +532,46 @@ function EtapeTrod({ donnees, onChoisir }: { donnees: DonneesTrodAngine; onChois
           officine. Si vous avez tout de même réalisé le TROD, notez son résultat.
         </Bandeau>
       )}
-      <ul className="flex flex-col gap-2">
-        <LigneChoix
-          nom="trod"
-          libelle="TROD positif"
-          detail="Un antibiotique pourra être délivré (étape suivante)."
-          coche={donnees.trod === 'positif'}
-          onChoisir={() => onChoisir('positif')}
-        />
-        <LigneChoix
-          nom="trod"
-          libelle="TROD négatif"
-          detail="Simple traitement symptomatique, avec conseil de consulter si les symptômes persistent."
-          coche={donnees.trod === 'negatif'}
-          onChoisir={() => onChoisir('negatif')}
-        />
-      </ul>
+      <section className="flex flex-col gap-3" aria-labelledby="titre-test-utilise">
+        <h3 id="titre-test-utilise" className="text-[14.5px] font-bold text-ink">
+          Test utilisé
+        </h3>
+        <ChampLigne label="Marque du test" valeur={donnees.test.marque} onChanger={(v) => onTest('marque', v)} autoComplete="off" />
+        <div className="grid grid-cols-2 gap-3">
+          <ChampLigne label="Numéro de lot" valeur={donnees.test.lot} onChanger={(v) => onTest('lot', v)} autoComplete="off" />
+          <ChampLigne
+            label="Date de péremption"
+            valeur={donnees.test.peremption}
+            onChanger={(v) => onTest('peremption', v)}
+            autoComplete="off"
+            placeholder="MM/AAAA"
+          />
+        </div>
+      </section>
+      <section className="flex flex-col gap-2" aria-labelledby="titre-resultat-trod">
+        <h3 id="titre-resultat-trod" className="text-[14.5px] font-bold text-ink">
+          Résultat
+        </h3>
+        <ul className="flex flex-col gap-2">
+          <LigneChoix
+            nom="trod"
+            libelle="TROD positif"
+            detail="Un antibiotique pourra être délivré (étape suivante)."
+            coche={donnees.trod === 'positif'}
+            onChoisir={() => onChoisir('positif')}
+          />
+          <LigneChoix
+            nom="trod"
+            libelle="TROD négatif"
+            detail="Simple traitement symptomatique, avec conseil de consulter si les symptômes persistent."
+            coche={donnees.trod === 'negatif'}
+            onChoisir={() => onChoisir('negatif')}
+          />
+        </ul>
+      </section>
       {donnees.trod === 'negatif' && (
         <Bandeau ton="info">
-          Les blocs 2 et 3 du compte rendu seront cochés : traitement symptomatique, et consulter un médecin en cas de
+          TROD négatif : traitement symptomatique, sans antibiotique. Conseiller de consulter un médecin en cas de
           persistance des symptômes &gt; 72 h, d’aggravation ou de nouveaux symptômes.
         </Bandeau>
       )}
@@ -702,6 +580,8 @@ function EtapeTrod({ donnees, onChoisir }: { donnees: DonneesTrodAngine; onChois
 }
 
 const OPTIONS_ALLERGIE: Allergie[] = ['aucune', 'penicillines', 'betalactamines']
+
+type CheminPdf = 'dossier' | 'bon' | 'attestation'
 
 type PropsChoixAntibiotique = {
   donnees: DonneesTrodAngine
@@ -725,7 +605,7 @@ function EtapeAntibiotique(props: PropsChoixAntibiotique) {
 }
 
 // Allergie, bon et antibiotique : utilisé à l'étape « Antibiotique » et, sous le
-// bloc 1, à l'écran final. Le choix coche la molécule du compte rendu et ouvre le bon.
+// bloc « traitement » de l'écran final. Le choix coche la molécule du bon.
 function ChoixAntibiotique({ donnees, onAllergie, onBon, onAntibiotique }: PropsChoixAntibiotique) {
   const bon = typeBonEffectif(donnees)
   const age = ageEnAnnees(donnees)
@@ -798,66 +678,10 @@ function ChoixAntibiotique({ donnees, onAllergie, onBon, onAntibiotique }: Props
   )
 }
 
-type CheminPdf = 'compte-rendu' | 'bon' | 'dossier'
-type ModePdf = 'apercu' | 'telecharger' | 'imprimer'
-
-function BoutonsDocument({
-  titre,
-  chemin,
-  disponible,
-  onSortie,
-  enCours,
-  principal = false,
-}: {
-  titre: string
-  chemin: CheminPdf
-  disponible: boolean
-  onSortie: (chemin: CheminPdf, mode: ModePdf) => void
-  enCours: { chemin: CheminPdf; mode: ModePdf } | null
-  principal?: boolean
-}) {
-  const classe = (primaire: boolean) =>
-    `${primaire ? CLASSE_BOUTON_PRIMAIRE : CLASSE_BOUTON_SECONDAIRE} min-h-12 flex-1 px-2 text-[13px] aria-disabled:opacity-50`
-  // Pendant une génération, les boutons restent focalisables (aria-disabled) :
-  // le focus clavier ne saute pas au début de la page.
-  const occupe = enCours !== null
-  const props = (mode: ModePdf) => ({
-    type: 'button' as const,
-    disabled: !disponible,
-    'aria-disabled': disponible && occupe ? true : undefined,
-    'aria-busy': enCours?.chemin === chemin && enCours.mode === mode ? true : undefined,
-    onClick: () => onSortie(chemin, mode),
-  })
-  return (
-    <div className="flex flex-col gap-2" role="group" aria-label={titre}>
-      <p className="text-[13.5px] font-semibold text-ink">{titre}</p>
-      <div className="flex gap-2">
-        <button {...props('apercu')} className={classe(false)}>
-          <Icone nom="fichier" taille={16} />
-          Aperçu
-        </button>
-        <button {...props('telecharger')} className={classe(principal)}>
-          Télécharger
-        </button>
-        <button {...props('imprimer')} className={classe(false)}>
-          <Icone nom="imprimante" taille={16} />
-          Imprimer
-        </button>
-      </div>
-      <p role="status" className="text-[12.5px] font-semibold text-primary empty:hidden">
-        {enCours?.chemin === chemin ? 'Préparation du document…' : ''}
-      </p>
-    </div>
-  )
-}
-
 function EtapeDocuments({
   donnees,
-  onBasculerBloc,
   onPointsDivers,
-  onChangerPatient,
   onPharmacien,
-  identiteRenseignee,
   onSortie,
   pdfEnCours,
   choix,
@@ -866,112 +690,71 @@ function EtapeDocuments({
   choix: Omit<PropsChoixAntibiotique, 'donnees'>
   onAllerTrod: () => void
   donnees: DonneesTrodAngine
-  onBasculerBloc: (id: (typeof BLOCS)[number]['id']) => void
   onPointsDivers: (v: string) => void
-  onChangerPatient: (cle: keyof PatientTrod, valeur: string) => void
   onPharmacien: (v: string) => void
-  identiteRenseignee: boolean
   onSortie: (chemin: CheminPdf, mode: ModePdf) => void
   pdfEnCours: { chemin: CheminPdf; mode: ModePdf } | null
 }) {
-  const effectifs = blocsEffectifs(donnees)
-  const proposes = blocsProposes(donnees)
   const bon = bonDisponible(donnees)
-  const secuIncomplet = donnees.patient.secu.length > 0 && donnees.patient.secu.length < 15
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13.5px] leading-snug text-muted">
-        Les blocs du compte rendu sont cochés d’après vos réponses. Corrigez-les si besoin, puis éditez, téléchargez ou
-        imprimez les documents.
+        À scanner pour la Sécurité sociale : le bon de prise en charge de l’antibiotique délivré et l’attestation patient
+        avec le score de Mac Isaac. Ils sont remplis d’après vos réponses, avec le tampon de l’officine.
       </p>
 
-      <ul className="flex flex-col gap-2">
-        {BLOCS.map((b) => (
-          <LigneCase
-            key={b.id}
-            libelle={`${b.numero}. ${b.libelle}`}
-            coche={effectifs[b.id]}
-            onBasculer={() => onBasculerBloc(b.id)}
-            detail={effectifs[b.id] !== proposes[b.id] ? 'Corrigé à la main' : undefined}
-          />
-        ))}
-      </ul>
+      {donnees.trod === 'positif' ? (
+        <section className="flex flex-col gap-3 rounded-[20px] bg-surface p-4 shadow-card" aria-labelledby="titre-traitement">
+          <h3 id="titre-traitement" className="text-[14.5px] font-bold text-ink">
+            Traitement délivré
+          </h3>
+          <ChoixAntibiotique donnees={donnees} {...choix} />
+        </section>
+      ) : donnees.trod === null ? (
+        <Bandeau ton="info">
+          <p>Le résultat du TROD n’est pas renseigné : l’attestation sortira sans résultat coché.</p>
+          <button type="button" onClick={onAllerTrod} className={`${CLASSE_BOUTON_SECONDAIRE} mt-2 min-h-11`}>
+            Aller au résultat du TROD
+          </button>
+        </Bandeau>
+      ) : null}
 
-      {effectifs.b1 &&
-        (donnees.trod === 'positif' ? (
-          <section className="flex flex-col gap-3 rounded-[20px] bg-surface p-4 shadow-card" aria-labelledby="titre-traitement">
-            <h3 id="titre-traitement" className="text-[14.5px] font-bold text-ink">
-              Traitement délivré
-            </h3>
-            <ChoixAntibiotique donnees={donnees} {...choix} />
-          </section>
-        ) : (
-          <Bandeau ton="alerte">
-            <p className="font-bold">Le TROD n’est pas positif : aucun antibiotique ne peut être choisi.</p>
-            <p className="mt-1">
-              Le bloc 1 et le bon de prise en charge supposent un TROD positif. Corrigez le résultat du TROD, ou
-              décochez le bloc 1.
-            </p>
-            <button type="button" onClick={onAllerTrod} className={`${CLASSE_BOUTON_SECONDAIRE} mt-2 min-h-11`}>
-              Aller au résultat du TROD
-            </button>
-          </Bandeau>
-        ))}
-
-      <ChampTexte label="Points divers (imprimés en compléments)" valeur={donnees.points_divers} onChanger={onPointsDivers} />
+      <ChampTexte
+        label="Conseils du pharmacien (imprimés sur l’attestation)"
+        valeur={donnees.points_divers}
+        onChanger={onPointsDivers}
+      />
 
       <ChampLigne label="Nom du pharmacien" valeur={donnees.pharmacien} onChanger={onPharmacien} autoComplete="off" />
-
-      {!identiteRenseignee && (
-        <Bandeau ton="info">
-          L’identité de l’officine (structure, adresse, n° AM) n’est pas renseignée : le tampon est à apposer à la main.
-          Vous pouvez la saisir une fois pour toutes depuis la liste « TROD angine ».
-        </Bandeau>
-      )}
-
-      {(donnees.patient.secu.length === 0 || secuIncomplet) && (
-        <div className="flex flex-col gap-2">
-          <Bandeau ton="info">
-            {secuIncomplet
-              ? 'N° de Sécurité sociale incomplet : il compte 15 chiffres.'
-              : 'N° de Sécurité sociale non renseigné : il restera vide sur le compte rendu.'}
-          </Bandeau>
-          <ChampLigne
-            label="N° de Sécurité sociale (15 chiffres)"
-            valeur={donnees.patient.secu}
-            onChanger={(v) => onChangerPatient('secu', v)}
-            inputMode="numeric"
-          />
-        </div>
-      )}
 
       <div className="flex flex-col gap-4 rounded-[20px] bg-surface p-4 shadow-card">
         <h3 className="text-[14.5px] font-bold text-ink">Documents remplis (PDF)</h3>
         <BoutonsDocument
-          titre="Dossier complet (compte rendu + bon)"
+          titre="Dossier à scanner (bon + attestation patient)"
           chemin="dossier"
           disponible
           onSortie={onSortie}
           enCours={pdfEnCours}
           principal
         />
+        <BoutonsDocument titre="Bon de prise en charge" chemin="bon" disponible={bon} onSortie={onSortie} enCours={pdfEnCours} />
+        {!bon && (
+          <p className="text-[12.5px] leading-snug text-muted">
+            Le bon n’est disponible que si un antibiotique est délivré (TROD positif et antibiotique choisi). Sans lui, le
+            dossier ne contient que l’attestation.
+          </p>
+        )}
         <BoutonsDocument
-          titre="Compte rendu de prise en charge"
-          chemin="compte-rendu"
+          titre="Attestation patient (score de Mac Isaac)"
+          chemin="attestation"
           disponible
           onSortie={onSortie}
           enCours={pdfEnCours}
         />
-        <BoutonsDocument titre="Bon de prise en charge" chemin="bon" disponible={bon} onSortie={onSortie} enCours={pdfEnCours} />
-        {!bon && (
-          <p className="text-[12.5px] leading-snug text-muted">
-            Le bon n’est disponible que si un antibiotique est délivré (bloc 1 coché, TROD positif et antibiotique choisi).
-          </p>
-        )}
         <p className="text-[12.5px] leading-snug text-muted">
-          Pour modifier un document, corrigez les réponses ci-dessus : il est régénéré à chaque ouverture. La signature
-          reste à apposer à la main sur le bon, ainsi que le tampon si l’identité de l’officine n’est pas renseignée.
+          Pour modifier un document, corrigez les réponses ci-dessus : il est régénéré à chaque ouverture. Seule la
+          signature du pharmacien reste à apposer à la main sur le bon.
         </p>
       </div>
     </div>

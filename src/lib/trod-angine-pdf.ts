@@ -1,359 +1,271 @@
-// Remplissage des PDF officiels pour le TROD angine : le compte rendu de prise
-// en charge (1 page) et le bon de prise en charge des antibiotiques délivrés
-// sans ordonnance (angine de l'enfant ou de l'adulte, un fichier chacun).
+// Remplissage des PDF du TROD angine : l'attestation patient (fiche avec le score
+// de Mac Isaac) et le bon de prise en charge des antibiotiques délivrés sans
+// ordonnance (angine de l'enfant ou de l'adulte). Ce sont les deux documents à
+// scanner pour la Sécurité sociale.
 //
-// Les PDF d'origine (assets/trod-angine/documents/) servent de fond : on y écrit le
-// texte et on y dessine les croix, sans rien recréer. Les positions sont
-// relevées sur un rendu à 144 dpi (1 px = 0,5 pt), origine en haut à gauche, d'où
-// les constantes en pixels. Le cadre du tampon et de la signature du bon reste
-// vide : le pharmacien y appose son tampon.
-//
-// Module serveur : lit les fichiers modèles sur le disque (voir
-// outputFileTracingIncludes dans next.config.ts).
+// Les modèles (assets/trod/) servent de fond ; les positions sont mesurées sur
+// ces modèles, en points PDF, origine en haut à gauche (voir trod-pdf-commun.ts).
+// Le tampon de l'officine est posé en image ; seule la signature du bon reste à
+// apposer à la main.
 
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
+import { StandardFonts, type PDFDocument, type PDFFont } from 'pdf-lib'
 import {
-  CRITERES_EXCLUSION,
-  SIGNES_GRAVITE,
   ageEnAnnees,
   antibiotiqueDelivre,
-  blocsEffectifs,
+  ANTIBIOTIQUES,
   bonDisponible,
   doseEnTexte,
+  indicationMacIsaac,
+  pointAgeMacIsaac,
+  pointsCriteresMacIsaac,
   poidsEnKg,
-  texteMacIsaac,
+  scoreMacIsaac,
   typeBonEffectif,
   type DonneesTrodAngine,
-  type IdAntibiotique,
-  type IdExclusion,
-  type IdGravite,
-  type IdentiteOfficine,
 } from '@/lib/trod-angine'
+import { anneeNaissance, dateFrancaise, nomComplet } from '@/lib/trod-commun'
+import {
+  blanchir,
+  cocher,
+  decouper,
+  ecrire,
+  ecrireAjuste,
+  fusionner,
+  extrairePage,
+  lireModele,
+  poserTampon,
+  type Point,
+} from '@/lib/trod-pdf-commun'
 
-type Point = readonly [number, number]
+// --- Bon de prise en charge ----------------------------------------------------------------
 
-const PX = 0.5
-const ENCRE = rgb(0.05, 0.1, 0.35)
-
-async function lireModele(nom: string): Promise<PDFDocument> {
-  const octets = await readFile(join(process.cwd(), 'assets', 'trod-angine', 'documents', nom))
-  return PDFDocument.load(octets)
-}
-
-// Texte sans les caractères que la police standard ne sait pas écrire.
-function sur(police: PDFFont, texte: string): string {
-  let sortie = ''
-  for (const c of texte.replace(/[\r\n\t]+/g, ' ')) {
-    try {
-      police.encodeText(c)
-      sortie += c
-    } catch {
-      sortie += '?'
-    }
-  }
-  return sortie
-}
-
-function ecrire(page: PDFPage, police: PDFFont, texte: string, x: number, baseline: number, taille = 11) {
-  if (!texte) return
-  page.drawText(sur(police, texte), {
-    x: x * PX,
-    y: page.getHeight() - baseline * PX,
-    size: taille,
-    font: police,
-    color: ENCRE,
-  })
-}
-
-// Croix dans une case dont on donne le centre.
-function cocher(page: PDFPage, [cx, cy]: Point, demi = 5.5, epaisseur = 1.7) {
-  const x = cx * PX
-  const y = page.getHeight() - cy * PX
-  const trait = { thickness: epaisseur, color: ENCRE }
-  page.drawLine({ start: { x: x - demi, y: y - demi }, end: { x: x + demi, y: y + demi }, ...trait })
-  page.drawLine({ start: { x: x - demi, y: y + demi }, end: { x: x + demi, y: y - demi }, ...trait })
-}
-
-function dateFrancaise(iso: string): string {
-  const [a, m, j] = iso.split('-')
-  return a && m && j ? `${j}/${m}/${a}` : iso
-}
-
-// Découpe un texte en lignes qui tiennent dans une largeur (en px de page).
-function decouper(police: PDFFont, texte: string, taille: number, largeurPx: number): string[] {
-  const lignes: string[] = []
-  for (const paragraphe of texte.split(/\r?\n/)) {
-    let ligne = ''
-    for (const mot of paragraphe.split(' ')) {
-      const essai = ligne ? `${ligne} ${mot}` : mot
-      if (police.widthOfTextAtSize(sur(police, essai), taille) > largeurPx * PX && ligne) {
-        lignes.push(ligne)
-        ligne = mot
-      } else {
-        ligne = essai
-      }
-    }
-    lignes.push(ligne)
-  }
-  return lignes
-}
-
-// --- Utilitaires de texte ---------------------------------------------------------------------
-
-// Écrit un texte sur une seule ligne, en réduisant la taille jusqu'à ce qu'il
-// tienne dans la largeur disponible (en px de page).
-function ecrireAjuste(
-  page: PDFPage,
-  police: PDFFont,
-  texte: string,
-  x: number,
-  baseline: number,
-  largeurPx: number,
-  taille = 11,
-  tailleMin = 6.5
-) {
-  if (!texte) return
-  let t = taille
-  while (t > tailleMin && police.widthOfTextAtSize(sur(police, texte), t) > largeurPx * PX) t -= 0.5
-  ecrire(page, police, texte, x, baseline, t)
-}
-
-// N° de sécurité sociale en groupes lisibles (sexe, année, mois, département, commune, ordre, clé).
-function formaterSecu(secu: string): string {
-  const coupes = [1, 2, 2, 2, 3, 3, 2]
-  const groupes: string[] = []
-  let i = 0
-  for (const n of coupes) {
-    if (i >= secu.length) break
-    groupes.push(secu.slice(i, i + n))
-    i += n
-  }
-  return groupes.join(' ')
-}
-
-// --- Compte rendu ---------------------------------------------------------------------------
-
-// Le compte rendu est un formulaire PDF : ses cases sont des champs, dessinés par
-// dessus le contenu de la page, donc une croix tracée dessous resterait cachée.
-// On aplatit le formulaire en premier (les champs deviennent du contenu de page),
-// puis on trace les croix et les textes par dessus.
-
-const CR_NOM_PRENOM: Point = [250, 177]
-const CR_AGE: Point = [146, 217]
-const CR_SECU: Point = [312, 257]
-const CR_MEDECIN: Point = [535, 297]
-const CR_DATE: Point = [806, 177]
-const CR_STRUCTURE: Point = [806, 217]
-const CR_PHARMACIEN: Point = [806, 257]
-const CR_LARGEUR_DROITE = 305
-
-// Centres des cases : blocs 1 à 5 et molécules du bloc 1 (une case par molécule,
-// la ligne couvre les posologies adulte et enfant).
-const CR_BLOC: Record<'b1' | 'b2' | 'b3' | 'b4' | 'b5', Point> = {
-  b1: [84, 373],
-  b2: [84, 713],
-  b3: [84, 763],
-  b4: [84, 842],
-  b5: [84, 1338],
-}
-const CR_MOLECULE: Record<IdAntibiotique, Point> = {
-  amoxicilline: [121, 433],
-  cefuroxime: [121, 522],
-  cefpodoxime: [121, 574],
-  clarithromycine: [743, 434],
-}
-const CR_EXCLUSION: Record<IdExclusion, Point> = {
-  recueil: [121, 909],
-  age: [121, 944],
-  eruption: [121, 980],
-  evolution: [121, 1015],
-  voyage: [121, 1051],
-  grossesse: [121, 1107],
-  immunodepression: [121, 1143],
-  insuffisance_renale: [121, 1202],
-  antibiotherapie: [121, 1266],
-  episode_recent: [743, 912],
-  episodes_repetes: [743, 969],
-  contre_indication: [743, 1046],
-  catheter: [743, 1181],
-  doute: [743, 1217],
-}
-const CR_GRAVITE: Record<IdGravite, Point> = {
-  temperature: [121, 1405],
-  constantes: [121, 1440],
-  respiratoire: [121, 1526],
-  trismus: [121, 1562],
-  hypersialorrhee: [121, 1598],
-  cervicalgie: [743, 1404],
-  endobuccal: [743, 1463],
-}
-
-// Le compte rendu n'a pas de zone libre : le score de Mac Isaac, la précision de
-// l'examen endo-buccal et les points divers vont sur une page de compléments,
-// ajoutée seulement s'il y a quelque chose à y écrire.
-function complements(donnees: DonneesTrodAngine): string[] {
-  const lignes: string[] = []
-  const score = texteMacIsaac(donnees)
-  if (score) lignes.push(score)
-  const precision = donnees.gravite_precision.trim()
-  if (donnees.gravite.endobuccal && precision) lignes.push(`Examen endo-buccal : ${precision}`)
-  const divers = donnees.points_divers.trim()
-  if (divers) lignes.push('Points divers :', divers)
-  return lignes
-}
-
-function ajouterPageComplements(doc: PDFDocument, police: PDFFont, gras: PDFFont, donnees: DonneesTrodAngine) {
-  const lignes = complements(donnees)
-  if (lignes.length === 0) return
-  const page = doc.addPage([595.276, 841.89])
-  const { nom, prenom, date } = donnees.patient
-  const identite = [`${nom.toUpperCase()} ${prenom}`.trim(), dateFrancaise(date)].filter(Boolean).join(' – ')
-  page.drawText('Compléments au compte rendu de prise en charge', {
-    x: 48,
-    y: 790,
-    size: 14,
-    font: gras,
-    color: ENCRE,
-  })
-  if (identite) page.drawText(sur(gras, identite), { x: 48, y: 770, size: 10.5, font: police, color: ENCRE })
-  let y = 735
-  for (const ligne of lignes) {
-    for (const morceau of decouper(police, ligne, 11, 1010)) {
-      if (y < 60) return
-      page.drawText(sur(police, morceau), { x: 48, y, size: 11, font: police, color: ENCRE })
-      y -= 17
-    }
-    y -= 5
-  }
-}
-
-export async function genererCompteRendu(donnees: DonneesTrodAngine, identite: IdentiteOfficine): Promise<Uint8Array> {
-  const doc = await lireModele('compte-rendu-prise-en-charge.pdf')
-  const police = await doc.embedFont(StandardFonts.Helvetica)
-  const gras = await doc.embedFont(StandardFonts.HelveticaBold)
-  doc.getForm().flatten()
-  const [page] = doc.getPages()
-  const blocs = blocsEffectifs(donnees)
-  const { patient } = donnees
-
-  ecrireAjuste(page, police, `${patient.nom.toUpperCase()} ${patient.prenom}`.trim(), CR_NOM_PRENOM[0], CR_NOM_PRENOM[1], 420)
-  ecrire(page, police, patient.age ? `${patient.age} ans` : '', CR_AGE[0], CR_AGE[1])
-  ecrire(page, police, formaterSecu(patient.secu), CR_SECU[0], CR_SECU[1], 12)
-  ecrireAjuste(page, police, patient.medecin, CR_MEDECIN[0], CR_MEDECIN[1], 560)
-  ecrire(page, police, dateFrancaise(patient.date), CR_DATE[0], CR_DATE[1])
-  // Structure sur deux lignes (la case est étroite) : nom, puis adresse et n° AM.
-  const detailStructure = [identite.adresse, identite.numero_am && `n° AM ${identite.numero_am}`].filter(Boolean).join(' – ')
-  ecrireAjuste(page, police, identite.nom_structure, CR_STRUCTURE[0], CR_STRUCTURE[1] - 8, CR_LARGEUR_DROITE, 9, 6)
-  ecrireAjuste(page, police, detailStructure, CR_STRUCTURE[0], CR_STRUCTURE[1] + 8, CR_LARGEUR_DROITE, 8, 5.5)
-  ecrireAjuste(page, police, donnees.pharmacien, CR_PHARMACIEN[0], CR_PHARMACIEN[1], CR_LARGEUR_DROITE)
-
-  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5'] as const) if (blocs[id]) cocher(page, CR_BLOC[id], 5)
-
-  // Molécule cochée seulement si le bloc 1 l'est : l'adulte et l'enfant partagent la même case.
-  const delivre = antibiotiqueDelivre(donnees)
-  if (delivre) cocher(page, CR_MOLECULE[delivre], 5)
-
-  for (const c of CRITERES_EXCLUSION) if (donnees.exclusions[c.id]) cocher(page, CR_EXCLUSION[c.id], 5)
-  for (const s of SIGNES_GRAVITE) if (donnees.gravite[s.id]) cocher(page, CR_GRAVITE[s.id], 5)
-
-  ajouterPageComplements(doc, police, gras, donnees)
-  return doc.save()
-}
-
-// --- Bon de prise en charge -----------------------------------------------------------------------
-
-type DispositionBon = {
-  fichier: string
+// Une page du modèle « bon-prise-en-charge.pdf » par cas : 0 enfant, 1 cystite, 2 adulte.
+export type DispositionBon = {
+  page: number
+  // Cadre du tampon (sous les consignes d'identification de la structure).
+  tampon: { x: number; y: number; largeur: number; hauteur: number }
   date: Point
   nom: Point
   age: Point
-  // Premier baseline du tampon (nom du pharmacien, structure, adresse, n° AM) et interligne.
-  tampon: Point
-  cases: Partial<Record<IdAntibiotique, Point>>
-  // Où écrire la dose calculée (bon enfant), sous la ligne de l'antibiotique.
-  doses: Partial<Record<IdAntibiotique, Point>>
+  cases: Partial<Record<string, Point>>
+  // Où écrire la dose calculée, sous la ligne de l'antibiotique (bon enfant).
+  doses: Partial<Record<string, Point>>
 }
 
-const BON_ENFANT: DispositionBon = {
-  fichier: 'bon-prise-en-charge-enfant.pdf',
-  date: [945, 437],
-  nom: [445, 539],
-  age: [335, 589],
-  tampon: [142, 322],
-  cases: { amoxicilline: [259, 682], cefpodoxime: [259, 897], clarithromycine: [259, 1080] },
-  doses: { amoxicilline: [286, 747], cefpodoxime: [286, 962], clarithromycine: [286, 1112] },
-}
+const X_CASE = 130
+const X_DOSE = 143
 
-const BON_ADULTE: DispositionBon = {
-  fichier: 'bon-prise-en-charge-adulte.pdf',
-  date: [945, 419],
-  nom: [445, 521],
-  age: [335, 571],
-  tampon: [142, 326],
+export const BON_ENFANT: DispositionBon = {
+  page: 0,
+  tampon: { x: 74, y: 150, largeur: 160, hauteur: 54 },
+  date: [472, 219.5],
+  nom: [220, 270.5],
+  age: [166, 296],
   cases: {
-    amoxicilline: [259, 664],
-    cefuroxime: [259, 848],
-    cefpodoxime: [259, 950],
-    clarithromycine: [259, 1102],
+    amoxicilline: [X_CASE, 342.3],
+    cefpodoxime: [X_CASE, 449.6],
+    azithromycine: [X_CASE, 541.3],
+    clarithromycine: [X_CASE, 592.2],
+    josamycine: [X_CASE, 643.1],
+  },
+  doses: {
+    amoxicilline: [X_DOSE, 375],
+    cefpodoxime: [X_DOSE, 483],
+    azithromycine: [X_DOSE, 558],
+    clarithromycine: [X_DOSE, 609],
+    josamycine: [X_DOSE, 661],
+  },
+}
+
+export const BON_ADULTE: DispositionBon = {
+  page: 2,
+  tampon: { x: 74, y: 152, largeur: 160, hauteur: 46 },
+  date: [472, 210.5],
+  nom: [220, 261.5],
+  age: [166, 287],
+  cases: {
+    amoxicilline: [X_CASE, 333.3],
+    cefuroxime: [X_CASE, 425.1],
+    cefpodoxime: [X_CASE, 476],
+    azithromycine: [X_CASE, 552.3],
+    clarithromycine: [X_CASE, 603.2],
+    josamycine: [X_CASE, 654.1],
   },
   doses: {},
 }
 
-export async function genererBon(donnees: DonneesTrodAngine, identite: IdentiteOfficine): Promise<Uint8Array> {
+// Pose le tampon et, à sa droite, le nom du pharmacien (la signature reste à la main).
+export async function remplirIdentiteBon(
+  doc: PDFDocument,
+  disposition: DispositionBon,
+  police: PDFFont,
+  pharmacien: string
+) {
+  const [page] = doc.getPages()
+  const { largeur } = await poserTampon(doc, page, disposition.tampon)
+  if (pharmacien) {
+    const x = disposition.tampon.x + largeur + 14
+    ecrire(page, police, 'Pharmacien :', x, disposition.tampon.y + 20, 8.5)
+    ecrireAjuste(page, police, pharmacien, x, disposition.tampon.y + 33, 430 - x, 10, 6)
+  }
+}
+
+export async function genererBon(donnees: DonneesTrodAngine): Promise<Uint8Array> {
   const bon = typeBonEffectif(donnees)
   const disposition = bon === 'enfant' ? BON_ENFANT : BON_ADULTE
-  const doc = await lireModele(disposition.fichier)
+  const doc = await extrairePage('bon-prise-en-charge.pdf', disposition.page)
   const police = await doc.embedFont(StandardFonts.Helvetica)
   const italique = await doc.embedFont(StandardFonts.HelveticaOblique)
   const [page] = doc.getPages()
 
-  // Tampon : pharmacien, structure, adresse, n° AM (la signature reste à la main).
-  const lignesTampon = [
-    donnees.pharmacien && `Pharmacien : ${donnees.pharmacien}`,
-    identite.nom_structure,
-    identite.adresse,
-    identite.numero_am && `N° AM : ${identite.numero_am}`,
-  ].filter(Boolean) as string[]
-  lignesTampon.forEach((ligne, i) =>
-    ecrireAjuste(page, police, ligne, disposition.tampon[0], disposition.tampon[1] + i * 26, 700, 11)
-  )
+  await remplirIdentiteBon(doc, disposition, police, donnees.pharmacien)
 
   const { patient } = donnees
   ecrire(page, police, dateFrancaise(patient.date), disposition.date[0], disposition.date[1])
-  ecrire(page, police, `${patient.nom.toUpperCase()} ${patient.prenom}`.trim(), disposition.nom[0], disposition.nom[1])
+  ecrire(page, police, nomComplet(patient.nom, patient.prenom), disposition.nom[0], disposition.nom[1])
 
   const age = ageEnAnnees(donnees)
   const poids = poidsEnKg(donnees)
   const ageTexte = age === null ? '' : `${age} ans`
-  const ageEtPoids =
-    bon === 'enfant' && poids !== null ? `${ageTexte} - ${String(poids).replace('.', ',')} kg` : ageTexte
+  const ageEtPoids = bon === 'enfant' && poids !== null ? `${ageTexte} - ${String(poids).replace('.', ',')} kg` : ageTexte
   ecrire(page, police, ageEtPoids, disposition.age[0], disposition.age[1])
 
-  const id = donnees.antibiotique
+  const id = antibiotiqueDelivre(donnees)
   if (id) {
     const caseAntibiotique = disposition.cases[id]
-    if (caseAntibiotique) cocher(page, caseAntibiotique, 5.5, 1.6)
+    if (caseAntibiotique) cocher(page, caseAntibiotique)
     const emplacementDose = disposition.doses[id]
     const dose = doseEnTexte(donnees, id)
-    if (emplacementDose && dose) ecrire(page, italique, dose, emplacementDose[0], emplacementDose[1], 9.5)
+    if (emplacementDose && dose) ecrire(page, italique, dose, emplacementDose[0], emplacementDose[1], 8)
   }
 
   return doc.save()
 }
 
-// --- Dossier (compte rendu + bon) -------------------------------------------------------------------
+// --- Attestation patient -----------------------------------------------------------------------
 
-// Un seul PDF avec le compte rendu puis, si un antibiotique est délivré, le bon.
-export async function genererDossier(donnees: DonneesTrodAngine, identite: IdentiteOfficine): Promise<Uint8Array> {
-  const dossier = await PDFDocument.create()
-  const sources = [await genererCompteRendu(donnees, identite)]
-  if (bonDisponible(donnees)) sources.push(await genererBon(donnees, identite))
-  for (const octets of sources) {
-    const source = await PDFDocument.load(octets)
-    const pages = await dossier.copyPages(source, source.getPageIndices())
-    for (const page of pages) dossier.addPage(page)
+const AT_CADRE_TAMPON = { x: 40, y: 119, largeur: 215, hauteur: 56 }
+
+// Cases de l'organigramme.
+const AT_ENFANT: Point = [103.5, 340]
+const AT_ADULTE: Point = [103.5, 472]
+const AT_SCORE_SUP: Point = [246.5, 442.5]
+const AT_SCORE_INF: Point = [246.5, 496]
+const AT_NEGATIF: Point = [329, 343]
+const AT_POSITIF: Point = [329, 421.5]
+const AT_SANS_ANTIBIOTIQUE: Point = [415, 327.5]
+const AT_AVEC_ANTIBIOTIQUE: Point = [426.5, 393.5]
+const AT_HOMME: Point = [70.5, 216.5]
+const AT_FEMME: Point = [141.5, 216.5]
+
+// Colonne « Score du patient » du tableau de Mac Isaac : x et baseline de chaque ligne.
+const AT_X_SCORE = 531
+const AT_LIGNES_SCORE = {
+  temperature: 136,
+  sans_toux: 152,
+  adenopathie: 168,
+  amygdales: 184.5,
+  age_15_44: 201,
+  age_45: 217.3,
+  total: 234,
+} as const
+
+export async function genererAttestation(donnees: DonneesTrodAngine): Promise<Uint8Array> {
+  const doc = await lireModele('attestation-patient-angine.pdf')
+  const police = await doc.embedFont(StandardFonts.Helvetica)
+  const gras = await doc.embedFont(StandardFonts.HelveticaBold)
+  const [page] = doc.getPages()
+  const { patient, test } = donnees
+  const age = ageEnAnnees(donnees)
+
+  // Cadre du tampon : tampon, date, heure, pharmacien.
+  await poserTampon(doc, page, AT_CADRE_TAMPON)
+  blanchir(page, 61, 177, 135, 186)
+  ecrire(page, police, dateFrancaise(patient.date), 62, 184, 7.5)
+  blanchir(page, 218.5, 177, 258, 186)
+  ecrire(page, police, patient.heure.replace(':', ' h '), 220, 184, 7.5)
+  blanchir(page, 127, 188, 254, 197)
+  ecrireAjuste(page, police, donnees.pharmacien, 128, 194.5, 124, 7.5, 5.5)
+
+  // Patient : sexe et année de naissance.
+  if (patient.sexe === 'homme') cocher(page, AT_HOMME, 2.6, 1.1)
+  if (patient.sexe === 'femme') cocher(page, AT_FEMME, 2.6, 1.1)
+  blanchir(page, 130.5, 224, 252, 233)
+  ecrire(page, police, anneeNaissance(age, patient.date), 132, 230.5, 7.5)
+
+  // Test utilisé : le libellé d'origine n'a pas de place pour la marque et le lot,
+  // on le réécrit avec leurs valeurs.
+  blanchir(page, 154, 252, 570, 264)
+  const marqueLot = [test.marque, test.lot && `lot ${test.lot}`].filter(Boolean).join(' – ')
+  ecrireAjuste(page, police, `Marque et numéro de lot du test utilisé : ${marqueLot}`, 156, 260.3, 250, 7, 5)
+  ecrireAjuste(page, police, `Date de péremption : ${test.peremption}`, 415, 260.3, 150, 7, 5)
+
+  // Score de Mac Isaac (tableau, colonne « Score du patient »).
+  const score = scoreMacIsaac(donnees)
+  const points = pointsCriteresMacIsaac(donnees)
+  if (score !== null) {
+    const point = (valeur: number, baseline: number) => ecrire(page, gras, String(valeur), AT_X_SCORE, baseline, 9)
+    point(points.temperature, AT_LIGNES_SCORE.temperature)
+    point(points.sans_toux, AT_LIGNES_SCORE.sans_toux)
+    point(points.adenopathie, AT_LIGNES_SCORE.adenopathie)
+    point(points.amygdales, AT_LIGNES_SCORE.amygdales)
+    const pointAge = pointAgeMacIsaac(donnees)
+    if (pointAge === 0) point(0, AT_LIGNES_SCORE.age_15_44)
+    else if (pointAge === -1) point(-1, AT_LIGNES_SCORE.age_45)
+    else if (pointAge === 1) ecrire(page, police, '3-15 ans : +1', 298, 221, 6)
+    ecrire(page, gras, String(score), AT_X_SCORE, AT_LIGNES_SCORE.total, 10)
   }
-  return dossier.save()
+
+  // Organigramme : enfant ou adulte, orientation d'après le score, résultat du TROD.
+  if (age !== null) cocher(page, age < 15 ? AT_ENFANT : AT_ADULTE, 2.6, 1.1)
+  if (age !== null && age >= 15) {
+    const indication = indicationMacIsaac(donnees)
+    if (indication === 'trod_indique') cocher(page, AT_SCORE_SUP, 2.6, 1.1)
+    if (indication === 'pas_antibiotique') cocher(page, AT_SCORE_INF, 2.6, 1.1)
+  }
+  if (donnees.trod === 'negatif') {
+    cocher(page, AT_NEGATIF, 2.6, 1.1)
+    cocher(page, AT_SANS_ANTIBIOTIQUE, 2.6, 1.1)
+  }
+  const delivre = antibiotiqueDelivre(donnees)
+  if (donnees.trod === 'positif') {
+    cocher(page, AT_POSITIF, 2.6, 1.1)
+    if (delivre) {
+      cocher(page, AT_AVEC_ANTIBIOTIQUE, 2.6, 1.1)
+      ecrireAjuste(page, police, ANTIBIOTIQUES[delivre].nom, 427, 431.5, 80, 7, 5)
+    }
+  }
+
+  // Si le test est positif : identité de la patiente et antibiotique délivré.
+  if (donnees.trod === 'positif') {
+    ecrire(page, police, patient.nom.toUpperCase(), 92, 590.3, 9)
+    ecrire(page, police, patient.prenom, 103.5, 604.8, 9)
+    if (age !== null && age < 18) ecrireAjuste(page, police, patient.autorisation, 160, 633, 115, 9, 6)
+    if (delivre) {
+      ecrire(page, gras, ANTIBIOTIQUES[delivre].nom, 302, 603, 9.5)
+      const type = typeBonEffectif(donnees)
+      const posologie = doseEnTexte(donnees, delivre) ?? ANTIBIOTIQUES[delivre][type]?.texte ?? ''
+      decouper(police, posologie, 7.5, 270)
+        .slice(0, 2)
+        .forEach((ligne, i) => ecrire(page, police, ligne, 302, 614 + i * 10, 7.5))
+    }
+  }
+
+  // Conseils du pharmacien : les notes libres, sur les deux lignes pointillées.
+  decouper(police, donnees.points_divers.trim(), 8, 520)
+    .slice(0, 2)
+    .forEach((ligne, i) => ecrire(page, police, ligne, 38, 774 + i * 16.5, 8))
+
+  return doc.save()
+}
+
+// --- Dossier à scanner ---------------------------------------------------------------------------
+
+// Un seul PDF dans l'ordre du scan : le bon (si un antibiotique est délivré),
+// puis l'attestation patient avec le score de Mac Isaac.
+export async function genererDossier(donnees: DonneesTrodAngine): Promise<Uint8Array> {
+  const sources: Uint8Array[] = []
+  if (bonDisponible(donnees)) sources.push(await genererBon(donnees))
+  sources.push(await genererAttestation(donnees))
+  return fusionner(sources)
 }

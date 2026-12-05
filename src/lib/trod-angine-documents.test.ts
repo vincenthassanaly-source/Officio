@@ -4,10 +4,10 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 
 describe('trod-angine-documents', () => {
-  it('fournit les 4 PDF officiels, présents sur le disque', () => {
-    expect(DOCUMENTS_OFFICIELS).toHaveLength(4)
+  it('fournit les 11 PDF officiels, présents sur le disque', () => {
+    expect(DOCUMENTS_OFFICIELS).toHaveLength(11)
     for (const doc of DOCUMENTS_OFFICIELS) {
-      expect(existsSync(path.join(process.cwd(), 'assets', 'trod-angine', 'documents', doc.fichier))).toBe(true)
+      expect(existsSync(path.join(process.cwd(), 'assets', doc.fichier))).toBe(true)
     }
   })
 

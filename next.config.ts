@@ -35,15 +35,19 @@ const nextConfig: NextConfig = {
     // src/react-view-transitions.d.ts pour les types correspondants.
     viewTransition: true,
   },
-  // Les PDF officiels du TROD angine (assets/trod-angine/) sont lus sur le
-  // disque par les route handlers : le tracing ne les voit pas dans le code,
-  // il faut les inclure dans le déploiement de ces routes.
+  // Les PDF du TROD (assets/trod/ pour les modèles à remplir et le tampon,
+  // assets/trod-angine/ pour les documents de référence) sont lus sur le disque
+  // par les route handlers : le tracing ne les voit pas dans le code, il faut les
+  // inclure dans le déploiement de ces routes.
   outputFileTracingIncludes: {
-    '/trod-angine/*/compte-rendu': ['./assets/trod-angine/**/*'],
-    '/trod-angine/*/bon': ['./assets/trod-angine/**/*'],
-    '/trod-angine/*/dossier': ['./assets/trod-angine/**/*'],
+    '/trod-angine/*/attestation': ['./assets/trod/**/*'],
+    '/trod-angine/*/bon': ['./assets/trod/**/*'],
+    '/trod-angine/*/dossier': ['./assets/trod/**/*'],
+    '/trod-cystite/*/bon': ['./assets/trod/**/*'],
+    '/trod-cystite/*/fiche': ['./assets/trod/**/*'],
+    '/trod-cystite/*/dossier': ['./assets/trod/**/*'],
     // Chargement des PDF officiels (section Documents) par une Server Action.
-    '/trod-angine': ['./assets/trod-angine/documents/**/*'],
+    '/trod': ['./assets/trod/**/*', './assets/trod-angine/documents/**/*'],
   },
   async headers() {
     return [
@@ -82,9 +86,17 @@ const nextConfig: NextConfig = {
         headers: [{ key: 'Cache-Control', value: 'no-store, must-revalidate' }],
       },
       {
-        // TROD angine : fiches de santé nominatives et PDF générés à la demande,
+        // TROD : fiches de santé nominatives et PDF générés à la demande,
         // jamais servis depuis un cache.
         source: '/trod-angine/:path*',
+        headers: [{ key: 'Cache-Control', value: 'no-store, must-revalidate' }],
+      },
+      {
+        source: '/trod-cystite/:path*',
+        headers: [{ key: 'Cache-Control', value: 'no-store, must-revalidate' }],
+      },
+      {
+        source: '/trod',
         headers: [{ key: 'Cache-Control', value: 'no-store, must-revalidate' }],
       },
       {
@@ -98,7 +110,7 @@ const nextConfig: NextConfig = {
         // concernés par cette règle : exclus explicitement, comme les routes
         // ci-dessus (`.+` plutôt que `.*` exclut aussi la racine `/`
         // elle-même, dont le nombre de caractères après le `/` est nul).
-        source: '/((?!_next/static|_next/image|liaison|agenda|entretiens-pharmaceutiques|promesses-patients|trod-angine).+)',
+        source: '/((?!_next/static|_next/image|liaison|agenda|entretiens-pharmaceutiques|promesses-patients|trod-angine|trod-cystite|trod).+)',
         headers: [{ key: 'Cache-Control', value: 'private, max-age=10, must-revalidate' }],
       },
     ]

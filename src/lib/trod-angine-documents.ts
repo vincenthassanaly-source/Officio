@@ -1,22 +1,41 @@
-// Documents de référence du module TROD angine : catalogue des PDF officiels
+// Documents de référence du module TROD (angine et cystite) : catalogue des PDF
 // fournis avec l'application, et règles communes aux envois de l'équipe.
 
 export type DocumentOfficiel = {
-  // Fichier dans assets/trod-angine/documents/
+  // Chemin du fichier à partir du dossier assets/
   fichier: string
   // Nom affiché dans la section Documents
   nom: string
 }
 
-// Ordre d'affichage à l'ajout initial.
+// Ordre d'affichage à l'ajout.
 export const DOCUMENTS_OFFICIELS: DocumentOfficiel[] = [
-  { fichier: 'bon-prise-en-charge-adulte.pdf', nom: 'Bon de prise en charge de l’angine – adulte' },
-  { fichier: 'bon-prise-en-charge-enfant.pdf', nom: 'Bon de prise en charge de l’angine – enfant' },
-  { fichier: 'compte-rendu-prise-en-charge.pdf', nom: 'Compte rendu de prise en charge du patient' },
   {
-    fichier: 'has-fiche-memo-angine-antibiotherapie-adulte.pdf',
+    fichier: 'trod/bon-prise-en-charge.pdf',
+    nom: 'Bon de prise en charge des antibiotiques (angine enfant, cystite, angine adulte)',
+  },
+  { fichier: 'trod-angine/documents/protocole-trod-angine-pharmacie.pdf', nom: 'Protocole TROD angine – Pharmacie' },
+  { fichier: 'trod-angine/documents/score-de-mac-isaac-angine.pdf', nom: 'Score de Mac Isaac – Angine' },
+  { fichier: 'trod-angine/documents/conseils-medicaux-angine.pdf', nom: 'Conseils médicaux angine' },
+  { fichier: 'trod-angine/documents/formation-trod-angine-support.pdf', nom: 'Formation TROD angine – Support' },
+  {
+    fichier: 'trod-angine/documents/attestation-test-trod-angine.pdf',
+    nom: 'Attestation test TROD angine (ordonnance conditionnelle)',
+  },
+  {
+    fichier: 'trod-angine/documents/has-fiche-memo-angine-antibiotherapie-adulte.pdf',
     nom: 'Fiche mémo HAS – Angine et antibiothérapie chez l’adulte',
   },
+  {
+    fichier: 'trod-angine/documents/protocole-prise-en-charge-cystite.pdf',
+    nom: 'Protocole prise en charge cystite – Pharmacie',
+  },
+  {
+    fichier: 'trod-angine/documents/prise-en-charge-cystites-et-antibiotiques.pdf',
+    nom: 'Prise en charge des cystites et antibiotiques',
+  },
+  { fichier: 'trod-angine/documents/check-list-trod-urinaire-cystite.pdf', nom: 'Check-list TROD urinaire cystite' },
+  { fichier: 'trod-angine/documents/fiche-trod-urinaire-cystite.pdf', nom: 'Fiche TROD urinaire cystite' },
 ]
 
 export const TYPE_PDF = 'application/pdf'
