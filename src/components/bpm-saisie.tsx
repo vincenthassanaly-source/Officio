@@ -512,6 +512,7 @@ export function ChampLigne({
   inputMode,
   autoComplete = 'off',
   type = 'text',
+  placeholder,
 }: {
   label: string
   valeur: string
@@ -519,6 +520,7 @@ export function ChampLigne({
   inputMode?: 'numeric' | 'decimal' | 'text'
   autoComplete?: string
   type?: string
+  placeholder?: string
 }) {
   const id = useId()
   return (
@@ -527,6 +529,7 @@ export function ChampLigne({
       <input
         id={id}
         type={type}
+        placeholder={placeholder}
         value={valeur}
         inputMode={inputMode}
         autoComplete={autoComplete}

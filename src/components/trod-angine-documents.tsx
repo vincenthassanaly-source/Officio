@@ -8,7 +8,7 @@ import {
   supprimerTrodAngineDocument,
 } from '@/app/actions/trod-angine-documents'
 import type { TrodAngineDocument } from '@/lib/data/trod-angine-documents'
-import { TAILLE_MAX_OCTETS, formaterTaille } from '@/lib/trod-angine-documents'
+import { DOCUMENTS_OFFICIELS, TAILLE_MAX_OCTETS, formaterTaille } from '@/lib/trod-angine-documents'
 import { ouvrirDocumentDansOnglet } from '@/lib/ouvrir-document-onglet'
 import { ModaleConfirmation } from '@/components/ui/modale-confirmation'
 import { useToast } from '@/components/ui/toast-provider'
@@ -31,9 +31,9 @@ function dateCourte(iso: string): string {
 
 const CLASSE_ACTION = `flex size-11 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-neutral-soft hover:text-ink ${CLASSE_FOCUS}`
 
-// Section « Documents » du module TROD angine : PDF de référence (bons, compte
-// rendu, fiche mémo HAS…) que l'équipe ouvre dans un nouvel onglet, ajoute ou
-// supprime. Section vide : un bouton charge les PDF officiels fournis avec l'app.
+// Section « Documents » du module TROD (angine et cystite) : PDF de référence (bon,
+// protocoles, fiche mémo HAS…) que l'équipe ouvre dans un nouvel onglet, ajoute ou
+// supprime. Un bouton charge les PDF officiels fournis avec l'app (ceux qui manquent).
 export function TrodAngineDocuments({ documents }: { documents: TrodAngineDocument[] }) {
   const toast = useToast()
   const [isPending, startTransition] = useTransition()
@@ -41,6 +41,8 @@ export function TrodAngineDocuments({ documents }: { documents: TrodAngineDocume
   const [ouvertureId, setOuvertureId] = useState<string | null>(null)
   const [aSupprimer, setASupprimer] = useState<TrodAngineDocument | null>(null)
   const formulaire = useRef<HTMLFormElement>(null)
+  const noms = new Set(documents.map((d) => d.nom))
+  const manquants = DOCUMENTS_OFFICIELS.filter((d) => !noms.has(d.nom)).length
 
   async function ouvrir(doc: TrodAngineDocument) {
     if (ouvertureId) return
@@ -148,8 +150,8 @@ export function TrodAngineDocuments({ documents }: { documents: TrodAngineDocume
       {documents.length === 0 ? (
         <div className="flex flex-col gap-3 rounded-[20px] bg-surface p-4 shadow-card">
           <p className="text-[13.5px] leading-relaxed text-muted">
-            Aucun document pour l’instant. Chargez les documents officiels : bons de prise en charge (adulte et enfant),
-            compte rendu et fiche mémo HAS.
+            Aucun document pour l’instant. Chargez les documents officiels : bon de prise en charge des antibiotiques,
+            protocoles, score de Mac Isaac, check-list et fiche cystite, supports de formation.
           </p>
           <button
             type="button"
@@ -164,6 +166,7 @@ export function TrodAngineDocuments({ documents }: { documents: TrodAngineDocume
           </button>
         </div>
       ) : (
+        <>
         <ul className="flex flex-col gap-2.5">
           {documents.map((d) => (
             <li key={d.id} className="flex items-center gap-1 rounded-[20px] bg-surface p-2 pl-3 shadow-card">
@@ -210,6 +213,22 @@ export function TrodAngineDocuments({ documents }: { documents: TrodAngineDocume
             </li>
           ))}
         </ul>
+        {manquants > 0 && (
+          <button
+            type="button"
+            aria-disabled={isPending}
+            onClick={() => {
+              if (isPending) return
+              executer(chargerDocumentsOfficiels, 'Documents officiels ajoutés.', 'Chargement impossible.')
+            }}
+            className={`${CLASSE_BOUTON_SECONDAIRE} aria-disabled:opacity-50`}
+          >
+            {isPending
+              ? 'Un instant…'
+              : `Ajouter ${manquants} document${manquants > 1 ? 's' : ''} officiel${manquants > 1 ? 's' : ''} manquant${manquants > 1 ? 's' : ''}`}
+          </button>
+        )}
+        </>
       )}
 
       <ModaleConfirmation

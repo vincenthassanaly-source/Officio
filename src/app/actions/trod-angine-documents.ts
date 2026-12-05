@@ -16,7 +16,7 @@ import {
 } from '@/lib/trod-angine-documents'
 
 const BUCKET = 'trod-angine'
-const CHEMIN_MODULE = '/trod-angine'
+const CHEMIN_MODULE = '/trod'
 
 // Dépose un PDF dans le bucket puis enregistre sa ligne ; si la ligne échoue,
 // l'objet est retiré (même séquence que ajouterDocument). L'officine vient de la
@@ -67,23 +67,27 @@ export async function ajouterTrodAngineDocument(formData: FormData) {
   revalidatePath(CHEMIN_MODULE)
 }
 
-// Ajoute à l'officine les PDF officiels fournis avec l'application. Réservé à une
-// section vide : évite les doublons et ne ressuscite pas un document supprimé.
+// Ajoute à l'officine les PDF officiels fournis avec l'application qui ne sont pas
+// encore dans sa section (comparaison par nom) : pas de doublon, et les documents
+// ajoutés depuis la première utilisation sont rattrapés.
 export async function chargerDocumentsOfficiels() {
   const profil = await getCurrentProfil()
   const officine = await getOfficineActive()
   if (!profil || !officine) throw new Error('Non connecté')
 
   const supabase = await createClient()
-  const { count, error } = await supabase
+  const { data, error } = await supabase
     .from('trod_angine_documents')
-    .select('id', { count: 'exact', head: true })
+    .select('nom')
     .eq('officine_id', officine.officine_id)
   if (error) throw new Error(error.message)
-  if ((count ?? 0) > 0) throw new Error('La section contient déjà des documents.')
 
-  for (const doc of DOCUMENTS_OFFICIELS) {
-    const octets = await readFile(path.join(process.cwd(), 'assets', 'trod-angine', 'documents', doc.fichier))
+  const presents = new Set((data ?? []).map((d) => d.nom))
+  const manquants = DOCUMENTS_OFFICIELS.filter((doc) => !presents.has(doc.nom))
+  if (manquants.length === 0) throw new Error('Tous les documents officiels sont déjà présents.')
+
+  for (const doc of manquants) {
+    const octets = await readFile(path.join(process.cwd(), 'assets', doc.fichier))
     await deposer(officine.officine_id, profil.id, doc.nom, new Uint8Array(octets), octets.byteLength)
   }
 

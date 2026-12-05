@@ -3,9 +3,9 @@ import { reponsePdf } from '@/lib/trod-angine-reponse'
 
 export const dynamic = 'force-dynamic'
 
-// Dossier de facturation en un seul PDF : compte rendu puis, si un antibiotique est
-// délivré, bon de prise en charge.
+// Dossier à scanner en un seul PDF : le bon (si un antibiotique est délivré),
+// puis l'attestation patient avec le score de Mac Isaac.
 export async function GET(requete: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  return reponsePdf(requete, id, 'dossier-angine', (fiche, identite) => genererDossier(fiche.donnees, identite))
+  return reponsePdf(requete, id, 'dossier-angine', (fiche) => genererDossier(fiche.donnees))
 }

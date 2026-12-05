@@ -348,10 +348,10 @@ export default async function AccueilPage() {
           indisponible={!typesEntretienOk}
         />
         <TuileModule
-          href="/trod-angine"
+          href="/trod"
           Icone={IconTrodAngine}
           couleur="bg-rec-soft text-rec"
-          titre="TROD angine"
+          titre="TROD"
         />
       </div>
 

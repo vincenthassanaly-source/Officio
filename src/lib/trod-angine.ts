@@ -1,14 +1,26 @@
-// Fiche « TROD angine » : prise en charge à l'officine de l'angine, d'après le
-// compte rendu de l'Assurance Maladie (5 blocs à cocher) et le bon de prise en
-// charge des antibiotiques délivrés sans ordonnance (angine de l'enfant /
-// de l'adulte).
+// Fiche « TROD angine » : prise en charge à l'officine de l'angine. Les
+// documents à scanner pour la Sécu sont l'attestation patient (avec le score de
+// Mac Isaac) et le bon de prise en charge des antibiotiques délivrés sans
+// ordonnance (angine de l'enfant / de l'adulte).
 //
 // Logique pure, sans React ni accès réseau : données de la fiche, validation de
-// ce qui arrive du client (normaliserTrodAngine), pré-cochage des blocs d'après
-// les réponses, choix et dose de l'antibiotique. Les PDF remplis sont produits
-// côté serveur par trod-angine-pdf.ts à partir de ces données.
+// ce qui arrive du client (normaliserTrodAngine), choix et dose de
+// l'antibiotique, score de Mac Isaac. Les PDF remplis sont produits côté serveur
+// par trod-angine-pdf.ts à partir de ces données.
 
 import { dateDuJourIso } from '@/lib/bpm'
+import {
+  MAX_COURT,
+  choix,
+  dateIso,
+  heureValide,
+  nombre,
+  normaliserTest,
+  objet,
+  texte,
+  TEST_VIDE,
+  type TestUtilise,
+} from '@/lib/trod-commun'
 
 // --- Libellés officiels ----------------------------------------------------------
 
@@ -21,7 +33,7 @@ export type IdGravite =
   | 'cervicalgie'
   | 'endobuccal'
 
-// Bloc 5 du compte rendu : symptômes de gravité, prise en charge médicale immédiate.
+// Signes de gravité : prise en charge médicale immédiate, sans TROD à l'officine.
 export const SIGNES_GRAVITE: { id: IdGravite; libelle: string }[] = [
   { id: 'temperature', libelle: 'Température mesurée > 39,5 °C' },
   {
@@ -56,7 +68,7 @@ export type IdExclusion =
   | 'contre_indication'
   | 'doute'
 
-// Bloc 4 du compte rendu : critères ne permettant pas la prise en charge en officine.
+// Critères ne permettant pas la prise en charge en officine (conseil : médecin traitant sous 24 h).
 export const CRITERES_EXCLUSION: { id: IdExclusion; libelle: string }[] = [
   { id: 'age', libelle: 'Âge < 10 ans' },
   {
@@ -97,24 +109,15 @@ export const CRITERES_EXCLUSION: { id: IdExclusion; libelle: string }[] = [
   { id: 'doute', libelle: 'Doute du pharmacien' },
 ]
 
-export type IdBloc = 'b1' | 'b2' | 'b3' | 'b4' | 'b5'
-
-export const BLOCS: { id: IdBloc; numero: number; libelle: string }[] = [
-  { id: 'b1', numero: 1, libelle: 'Traitement antibiotique délivré suite à un TROD positif' },
-  { id: 'b2', numero: 2, libelle: 'Conseil d’un simple traitement symptomatique suite à un TROD négatif' },
-  {
-    id: 'b3',
-    numero: 3,
-    libelle:
-      'Conseil de consulter rapidement un médecin en cas de persistance des symptômes > 72 h, d’aggravation ou de nouveaux symptômes',
-  },
-  { id: 'b4', numero: 4, libelle: 'Conseil de consulter son médecin traitant dans les 24 h (critère d’exclusion)' },
-  { id: 'b5', numero: 5, libelle: 'Adressé à un médecin en urgence (signe de gravité)' },
-]
-
 // --- Antibiotiques -----------------------------------------------------------------
 
-export type IdAntibiotique = 'amoxicilline' | 'cefuroxime' | 'cefpodoxime' | 'clarithromycine'
+export type IdAntibiotique =
+  | 'amoxicilline'
+  | 'cefuroxime'
+  | 'cefpodoxime'
+  | 'azithromycine'
+  | 'clarithromycine'
+  | 'josamycine'
 
 export type TypeBon = 'enfant' | 'adulte'
 export type Allergie = 'aucune' | 'penicillines' | 'betalactamines'
@@ -139,7 +142,8 @@ type DefinitionAntibiotique = {
 }
 
 // Posologies recopiées du bon de prise en charge (angine de l'enfant / de
-// l'adulte, version 2024 : amoxicilline, céfuroxime, cefpodoxime, clarithromycine) : toute modification doit suivre le document officiel.
+// l'adulte) : toute modification doit suivre le document officiel. La
+// josamycine de l'enfant est reprise telle qu'imprimée (50 mg/kg/j en 1 prise).
 export const ANTIBIOTIQUES: Record<IdAntibiotique, DefinitionAntibiotique> = {
   amoxicilline: {
     nom: 'Amoxicilline',
@@ -167,6 +171,16 @@ export const ANTIBIOTIQUES: Record<IdAntibiotique, DefinitionAntibiotique> = {
       texte: '8 mg/kg/j en 2 prises par jour par voie orale, sans dépasser la dose adulte de 200 mg par jour, pendant 5 jours',
     },
   },
+  azithromycine: {
+    nom: 'Azithromycine',
+    adulte: { texte: '500 mg en 1 prise orale par jour pendant 3 jours', mgParJour: 500 },
+    enfant: {
+      mgParKgJour: 20,
+      prises: 1,
+      duree: 3,
+      texte: '20 mg/kg/j en 1 prise orale par jour pendant 3 jours',
+    },
+  },
   clarithromycine: {
     nom: 'Clarithromycine',
     adulte: { texte: '500 mg par jour en 2 prises orales par jour pendant 5 jours', mgParJour: 500 },
@@ -175,6 +189,16 @@ export const ANTIBIOTIQUES: Record<IdAntibiotique, DefinitionAntibiotique> = {
       prises: 2,
       duree: 5,
       texte: '15 mg/kg/j en 2 prises orales par jour pendant 5 jours',
+    },
+  },
+  josamycine: {
+    nom: 'Josamycine',
+    adulte: { texte: '2 g par jour en 2 prises orales par jour pendant 5 jours', mgParJour: 2000 },
+    enfant: {
+      mgParKgJour: 50,
+      prises: 1,
+      duree: 5,
+      texte: '50 mg/kg/j en 1 prise orale par jour pendant 5 jours',
     },
   },
 }
@@ -188,7 +212,7 @@ export const LIBELLES_ALLERGIE: Record<Allergie, string> = {
 const ANTIBIOTIQUES_PAR_ALLERGIE: Record<Allergie, IdAntibiotique[]> = {
   aucune: ['amoxicilline'],
   penicillines: ['cefuroxime', 'cefpodoxime'],
-  betalactamines: ['clarithromycine'],
+  betalactamines: ['azithromycine', 'clarithromycine', 'josamycine'],
 }
 
 // Choix proposé d'office quand l'allergie est renseignée (le pharmacien change à son gré).
@@ -206,14 +230,18 @@ export function antibiotiquesProposes(allergie: Allergie, bon: TypeBon): IdAntib
 
 // --- Données -------------------------------------------------------------------------
 
+export type Sexe = 'homme' | 'femme'
+
 export type PatientTrod = {
   nom: string
   prenom: string
   age: string
   poids: string
-  secu: string
-  medecin: string
+  sexe: Sexe | null
   date: string // AAAA-MM-JJ
+  heure: string // HH:MM
+  // Patient mineur : nom du parent ou du représentant qui autorise la prise en charge.
+  autorisation: string
 }
 
 export type MesuresTrod = { temperature: string; pas: string; fc: string; fr: string }
@@ -232,9 +260,6 @@ export const CRITERES_MAC_ISAAC: { id: IdCritereMacIsaac; libelle: string }[] = 
 
 export type MacIsaac = {
   criteres: Record<IdCritereMacIsaac, boolean>
-  // Point d'âge saisi à la main : la fiche HAS ne le donne ni sous 15 ans ni de
-  // façon explicite à 45 ans pile. Utilisé seulement sous 15 ans.
-  age_manuel: 0 | 1 | null
 }
 
 export type DonneesTrodAngine = {
@@ -250,23 +275,22 @@ export type DonneesTrodAngine = {
   // null : bon choisi d'après l'âge.
   bon: TypeBon | null
   antibiotique: IdAntibiotique | null
-  // Corrections manuelles des 5 blocs du compte rendu (absent : valeur proposée).
-  blocs: Partial<Record<IdBloc, boolean>>
+  // Test utilisé : marque, lot et péremption (attestation patient).
+  test: TestUtilise
+  // Texte libre reporté dans « Conseils du pharmacien » de l'attestation.
   points_divers: string
-  // Nom du pharmacien (compte rendu et bon), saisi sur chaque fiche.
+  // Nom du pharmacien (attestation et bon), saisi sur chaque fiche.
   pharmacien: string
 }
 
-const MAX_COURT = 120
 const MAX_LONG = 2000
 
 export function trodAngineVide(): DonneesTrodAngine {
   return {
-    patient: { nom: '', prenom: '', age: '', poids: '', secu: '', medecin: '', date: dateDuJourIso() },
+    patient: { nom: '', prenom: '', age: '', poids: '', sexe: null, date: dateDuJourIso(), heure: '', autorisation: '' },
     mesures: { temperature: '', pas: '', fc: '', fr: '' },
     macisaac: {
       criteres: Object.fromEntries(CRITERES_MAC_ISAAC.map((c) => [c.id, false])) as Record<IdCritereMacIsaac, boolean>,
-      age_manuel: null,
     },
     gravite_precision: '',
     gravite: Object.fromEntries(SIGNES_GRAVITE.map((s) => [s.id, false])) as Record<IdGravite, boolean>,
@@ -275,24 +299,10 @@ export function trodAngineVide(): DonneesTrodAngine {
     allergie: null,
     bon: null,
     antibiotique: null,
-    blocs: {},
+    test: { ...TEST_VIDE },
     points_divers: '',
     pharmacien: '',
   }
-}
-
-function objet(valeur: unknown): Record<string, unknown> {
-  return valeur !== null && typeof valeur === 'object' && !Array.isArray(valeur)
-    ? (valeur as Record<string, unknown>)
-    : {}
-}
-
-function texte(valeur: unknown, max: number): string {
-  return typeof valeur === 'string' ? valeur.slice(0, max) : ''
-}
-
-function choix<T extends string>(valeur: unknown, valides: readonly T[]): T | null {
-  return typeof valeur === 'string' && (valides as readonly string[]).includes(valeur) ? (valeur as T) : null
 }
 
 // Reconstruit une fiche valide depuis n'importe quelle entrée (JSON de la base
@@ -302,16 +312,16 @@ export function normaliserTrodAngine(brut: unknown): DonneesTrodAngine {
   const base = trodAngineVide()
   const source = objet(brut)
   const p = objet(source.patient)
-  const date = texte(p.date, 10)
 
   base.patient = {
     nom: texte(p.nom, MAX_COURT),
     prenom: texte(p.prenom, MAX_COURT),
     age: texte(p.age, 20).replace(/\D/g, '').slice(0, 3),
     poids: texte(p.poids, 6),
-    secu: texte(p.secu, 40).replace(/\D/g, '').slice(0, 15),
-    medecin: texte(p.medecin, MAX_COURT),
-    date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : base.patient.date,
+    sexe: choix(p.sexe, ['homme', 'femme'] as const),
+    date: dateIso(p.date, base.patient.date),
+    heure: heureValide(p.heure),
+    autorisation: texte(p.autorisation, MAX_COURT),
   }
 
   const m = objet(source.mesures)
@@ -325,7 +335,6 @@ export function normaliserTrodAngine(brut: unknown): DonneesTrodAngine {
   const mi = objet(source.macisaac)
   const critMi = objet(mi.criteres)
   for (const c of CRITERES_MAC_ISAAC) base.macisaac.criteres[c.id] = critMi[c.id] === true
-  base.macisaac.age_manuel = mi.age_manuel === 0 || mi.age_manuel === 1 ? mi.age_manuel : null
   base.gravite_precision = texte(source.gravite_precision, 300)
 
   const g = objet(source.gravite)
@@ -338,22 +347,13 @@ export function normaliserTrodAngine(brut: unknown): DonneesTrodAngine {
   base.bon = choix(source.bon, ['enfant', 'adulte'] as const)
   base.antibiotique = choix(source.antibiotique, Object.keys(ANTIBIOTIQUES) as IdAntibiotique[])
 
-  const b = objet(source.blocs)
-  for (const bloc of BLOCS) if (typeof b[bloc.id] === 'boolean') base.blocs[bloc.id] = b[bloc.id] as boolean
-
+  base.test = normaliserTest(source.test)
   base.points_divers = texte(source.points_divers, MAX_LONG)
   base.pharmacien = texte(source.pharmacien, MAX_COURT)
   return base
 }
 
 // --- Nombres saisis ---------------------------------------------------------------------
-
-function nombre(saisie: string): number | null {
-  const brut = saisie.trim().replace(',', '.')
-  if (brut === '') return null
-  const n = Number(brut)
-  return Number.isFinite(n) ? n : null
-}
 
 export function ageEnAnnees(donnees: DonneesTrodAngine): number | null {
   const n = nombre(donnees.patient.age)
@@ -445,21 +445,15 @@ export function changerBon(donnees: DonneesTrodAngine, bon: TypeBon | null): Don
 
 // --- Score de Mac Isaac ---------------------------------------------------------------------
 
-// Point d'âge : 15 à 44 ans = 0, 45 ans et plus = −1 (la fiche écrit « > 45 »
-// mais ne couvre pas 45 ; on le range avec les plus de 45). Sous 15 ans, la
-// fiche est muette : valeur choisie à la main, null tant qu'elle ne l'est pas.
+// Point d'âge du protocole FSPP : 3 à 15 ans = +1, 15 à 44 ans = 0, 45 ans et
+// plus = −1 (le protocole écrit « > 45 » sans couvrir 45 pile : rangé avec les
+// plus de 45). Sous 3 ans, le score ne s'applique pas.
 export function pointAgeMacIsaac(donnees: DonneesTrodAngine): number | null {
   const age = ageEnAnnees(donnees)
-  if (age === null) return null
+  if (age === null || age < 3) return null
   if (age >= 45) return -1
   if (age >= 15) return 0
-  return donnees.macisaac.age_manuel
-}
-
-// Le point d'âge doit être saisi à la main (âge sous 15 ans renseigné).
-export function pointAgeManuelRequis(donnees: DonneesTrodAngine): boolean {
-  const age = ageEnAnnees(donnees)
-  return age !== null && age < 15
+  return 1
 }
 
 export function scoreMacIsaac(donnees: DonneesTrodAngine): number | null {
@@ -478,51 +472,19 @@ export function indicationMacIsaac(donnees: DonneesTrodAngine): IndicationMacIsa
   return score >= 2 ? 'trod_indique' : 'pas_antibiotique'
 }
 
-// Ligne reportée dans les compléments du compte rendu. Vide tant que le score
-// n'est pas calculable (âge manquant, ou point d'âge sous 15 ans non choisi).
-export function texteMacIsaac(donnees: DonneesTrodAngine): string {
-  const score = scoreMacIsaac(donnees)
-  if (score === null) return ''
-  const cochees = CRITERES_MAC_ISAAC.filter((c) => donnees.macisaac.criteres[c.id]).map((c) => c.libelle)
-  const age = pointAgeMacIsaac(donnees) as number
-  const detail = [...cochees, `âge ${age > 0 ? '+' : ''}${age}`].join(' ; ')
-  return `Score de Mac Isaac : ${score} (${detail}).`
+// Points de chaque critère pour la colonne « Score du patient » de l'attestation.
+export function pointsCriteresMacIsaac(donnees: DonneesTrodAngine): Record<IdCritereMacIsaac, 0 | 1> {
+  return Object.fromEntries(
+    CRITERES_MAC_ISAAC.map((c) => [c.id, donnees.macisaac.criteres[c.id] ? 1 : 0])
+  ) as Record<IdCritereMacIsaac, 0 | 1>
 }
 
-// --- Blocs du compte rendu ----------------------------------------------------------------
+// --- Antibiotique délivré -------------------------------------------------------------------
 
-// Valeur proposée pour chaque bloc d'après les réponses, avant corrections manuelles.
-export function blocsProposes(donnees: DonneesTrodAngine): Record<IdBloc, boolean> {
-  return {
-    b1: donnees.trod === 'positif' && donnees.antibiotique !== null,
-    b2: donnees.trod === 'negatif',
-    b3: donnees.trod !== null,
-    b4: nombreCriteresExclusion(donnees) > 0,
-    b5: nombreSignesGravite(donnees) > 0,
-  }
-}
-
-// Valeur finale de chaque bloc : la correction manuelle quand il y en a une.
-export function blocsEffectifs(donnees: DonneesTrodAngine): Record<IdBloc, boolean> {
-  const proposes = blocsProposes(donnees)
-  return {
-    b1: donnees.blocs.b1 ?? proposes.b1,
-    b2: donnees.blocs.b2 ?? proposes.b2,
-    b3: donnees.blocs.b3 ?? proposes.b3,
-    b4: donnees.blocs.b4 ?? proposes.b4,
-    b5: donnees.blocs.b5 ?? proposes.b5,
-  }
-}
-
-export function basculerBloc(donnees: DonneesTrodAngine, bloc: IdBloc): DonneesTrodAngine {
-  const courant = blocsEffectifs(donnees)[bloc]
-  return { ...donnees, blocs: { ...donnees.blocs, [bloc]: !courant } }
-}
-
-// Antibiotique réellement délivré : bloc 1 coché, TROD positif et molécule choisie.
-// Sans TROD positif, ni la case de la molécule ni le bon ne sont remplis.
+// Antibiotique réellement délivré : TROD positif et molécule choisie. Sans TROD
+// positif, ni la case de la molécule ni le bon ne sont remplis.
 export function antibiotiqueDelivre(donnees: DonneesTrodAngine): IdAntibiotique | null {
-  return blocsEffectifs(donnees).b1 && donnees.trod === 'positif' ? donnees.antibiotique : null
+  return donnees.trod === 'positif' ? donnees.antibiotique : null
 }
 
 // Le bon n'a de sens que si un antibiotique est délivré.
@@ -598,23 +560,7 @@ export const ETAPES_TROD: { id: EtapeTrod; titre: string }[] = [
   { id: 'macisaac', titre: 'Score de Mac Isaac' },
   { id: 'gravite', titre: 'Signes de gravité' },
   { id: 'exclusions', titre: 'Critères d’exclusion' },
-  { id: 'trod', titre: 'Résultat du TROD' },
+  { id: 'trod', titre: 'Le TROD' },
   { id: 'antibiotique', titre: 'Antibiotique' },
-  { id: 'documents', titre: 'Compte rendu et bon' },
+  { id: 'documents', titre: 'Documents à scanner' },
 ]
-
-// --- Identité de l'officine -----------------------------------------------------------------------
-
-// Imprimée sur le compte rendu et le bon (tampon) ; saisie une fois par officine.
-export type IdentiteOfficine = { nom_structure: string; adresse: string; numero_am: string }
-
-export const IDENTITE_VIDE: IdentiteOfficine = { nom_structure: '', adresse: '', numero_am: '' }
-
-export function normaliserIdentite(brut: unknown): IdentiteOfficine {
-  const source = objet(brut)
-  return {
-    nom_structure: texte(source.nom_structure, 150).trim(),
-    adresse: texte(source.adresse, 250).trim(),
-    numero_am: texte(source.numero_am, 40).trim(),
-  }
-}

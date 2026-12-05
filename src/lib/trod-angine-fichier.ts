@@ -1,7 +1,9 @@
-import type { DonneesTrodAngine } from '@/lib/trod-angine'
-
 // Nom de fichier PDF sûr (ASCII, sans espace) : préfixe, nom du patient, date.
-export function nomFichierPdf(prefixe: string, donnees: DonneesTrodAngine): string {
+// Commun aux fiches TROD (angine, cystite) : seul le bloc `patient` compte.
+export function nomFichierPdf(
+  prefixe: string,
+  donnees: { patient: { nom: string; prenom: string; date: string } }
+): string {
   const nom = `${donnees.patient.nom}-${donnees.patient.prenom}`
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
