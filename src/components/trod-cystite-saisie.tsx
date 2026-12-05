@@ -10,6 +10,7 @@ import {
   ETAPES_CYSTITE,
   SYMPTOMES,
   antibiotiqueChoisi,
+  antibiotiqueDelivreCystite,
   bonDisponibleCystite,
   changerAgeCystite,
   changerMesureCystite,
@@ -39,7 +40,8 @@ import { Bandeau, BoutonsDocument, CadreSaisie, LigneCase, LigneChoix, type Mode
 const SELECTEUR_FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
 
-const INDEX_DOCUMENTS = ETAPES_CYSTITE.length - 1
+// Les raccourcis « Aller aux documents » passent par la validation (antibiotique, pharmacien).
+const INDEX_VALIDATION = ETAPES_CYSTITE.findIndex((e) => e.id === 'validation')
 
 type CheminPdf = 'dossier' | 'bon' | 'fiche'
 
@@ -205,6 +207,7 @@ export function TrodCystiteSaisie({ ficheId, initial }: { ficheId: string; initi
       index={index}
       onPrecedent={() => aller(index - 1)}
       onSuivant={() => aller(index + 1)}
+      libelleSuivant={etape.id === 'validation' ? 'Aller aux documents' : undefined}
       surKeyDown={surKeyDown}
     >
       {etape.id === 'patiente' && (
@@ -216,12 +219,12 @@ export function TrodCystiteSaisie({ ficheId, initial }: { ficheId: string; initi
           donnees={donnees}
           onMesure={changerLaMesure}
           onBasculer={basculerUrgence}
-          onAllerDocuments={() => aller(INDEX_DOCUMENTS)}
+          onAllerDocuments={() => aller(INDEX_VALIDATION)}
         />
       )}
 
       {etape.id === 'exclusions' && (
-        <EtapeExclusions donnees={donnees} onBasculer={basculerExclusion} onAllerDocuments={() => aller(INDEX_DOCUMENTS)} />
+        <EtapeExclusions donnees={donnees} onBasculer={basculerExclusion} onAllerDocuments={() => aller(INDEX_VALIDATION)} />
       )}
 
       {etape.id === 'bandelette' && (
@@ -237,16 +240,18 @@ export function TrodCystiteSaisie({ ficheId, initial }: { ficheId: string; initi
         <EtapeAntibiotique donnees={donnees} onChoisir={(antibiotique) => modifier((d) => ({ ...d, antibiotique }))} />
       )}
 
-      {etape.id === 'documents' && (
-        <EtapeDocuments
+      {etape.id === 'validation' && (
+        <EtapeValidation
           donnees={donnees}
           onChoisir={(antibiotique) => modifier((d) => ({ ...d, antibiotique }))}
           onPointsDivers={(v) => modifier((d) => ({ ...d, points_divers: v }))}
           onPharmacien={(v) => modifier((d) => ({ ...d, pharmacien: v }))}
           onAllerBandelette={() => aller(ETAPES_CYSTITE.findIndex((e) => e.id === 'bandelette'))}
-          onSortie={(chemin, mode) => void sortiePdf(chemin, mode)}
-          pdfEnCours={pdfEnCours}
         />
+      )}
+
+      {etape.id === 'documents' && (
+        <EtapeDocuments donnees={donnees} onSortie={(chemin, mode) => void sortiePdf(chemin, mode)} pdfEnCours={pdfEnCours} />
       )}
     </CadreSaisie>
   )
@@ -525,33 +530,40 @@ function EtapeAntibiotique({
   return <ChoixAntibiotique donnees={donnees} onChoisir={onChoisir} />
 }
 
-function EtapeDocuments({
+function EtapeValidation({
   donnees,
   onChoisir,
   onPointsDivers,
   onPharmacien,
   onAllerBandelette,
-  onSortie,
-  pdfEnCours,
 }: {
   donnees: DonneesTrodCystite
   onChoisir: (id: IdAntibiotiqueCystite) => void
   onPointsDivers: (v: string) => void
   onPharmacien: (v: string) => void
   onAllerBandelette: () => void
-  onSortie: (chemin: CheminPdf, mode: ModePdf) => void
-  pdfEnCours: { chemin: CheminPdf; mode: ModePdf } | null
 }) {
-  const bon = bonDisponibleCystite(donnees)
   const conclusion = conclusionBandelette(donnees)
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13.5px] leading-snug text-muted">
-        À scanner pour la Sécurité sociale : le bon de prise en charge de l’antibiotique prescrit et la fiche TROD
-        urinaire (partie gauche, avec le numéro de lot). Ils sont remplis d’après vos réponses, avec le tampon de
-        l’officine.
+        Dernière vérification avant les documents : ils sont remplis d’après vos réponses. Le bouton « Aller aux
+        documents » ouvre l’étape de téléchargement.
       </p>
+
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-[20px] bg-surface p-4 text-[13.5px] shadow-card">
+        <dt className="text-muted">Patiente</dt>
+        <dd className="font-semibold text-ink">{`${donnees.patient.nom} ${donnees.patient.prenom}`.trim() || 'Non renseignée'}</dd>
+        <dt className="text-muted">Bandelette</dt>
+        <dd className="font-semibold text-ink">
+          {conclusion === 'positif' ? 'Positive' : conclusion === 'negatif' ? 'Négative' : 'Non renseignée'}
+        </dd>
+        <dt className="text-muted">Antibiotique</dt>
+        <dd className="font-semibold text-ink">
+          {antibiotiqueDelivreCystite(donnees) ? ANTIBIOTIQUES_CYSTITE[antibiotiqueDelivreCystite(donnees)!].nom : 'Aucun prescrit'}
+        </dd>
+      </dl>
 
       {conclusion === 'positif' ? (
         <section className="flex flex-col gap-3 rounded-[20px] bg-surface p-4 shadow-card" aria-labelledby="titre-traitement">
@@ -572,6 +584,27 @@ function EtapeDocuments({
       <ChampTexte label="Notes (non imprimées)" valeur={donnees.points_divers} onChanger={onPointsDivers} />
 
       <ChampLigne label="Nom du pharmacien" valeur={donnees.pharmacien} onChanger={onPharmacien} autoComplete="off" />
+    </div>
+  )
+}
+
+function EtapeDocuments({
+  donnees,
+  onSortie,
+  pdfEnCours,
+}: {
+  donnees: DonneesTrodCystite
+  onSortie: (chemin: CheminPdf, mode: ModePdf) => void
+  pdfEnCours: { chemin: CheminPdf; mode: ModePdf } | null
+}) {
+  const bon = bonDisponibleCystite(donnees)
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-[13.5px] leading-snug text-muted">
+        À scanner pour la Sécurité sociale : le bon de prise en charge de l’antibiotique prescrit et la fiche TROD
+        urinaire (partie gauche, avec le numéro de lot), remplis avec le tampon de l’officine.
+      </p>
 
       <div className="flex flex-col gap-4 rounded-[20px] bg-surface p-4 shadow-card">
         <h3 className="text-[14.5px] font-bold text-ink">Documents remplis (PDF)</h3>
@@ -592,7 +625,7 @@ function EtapeDocuments({
         )}
         <BoutonsDocument titre="Fiche TROD urinaire" chemin="fiche" disponible onSortie={onSortie} enCours={pdfEnCours} />
         <p className="text-[12.5px] leading-snug text-muted">
-          Pour modifier un document, corrigez les réponses ci-dessus : il est régénéré à chaque ouverture. Seule la
+          Pour modifier un document, revenez aux étapes précédentes pour corriger les réponses : il est régénéré à chaque ouverture. Seule la
           signature du pharmacien reste à apposer à la main sur le bon.
         </p>
       </div>

@@ -553,7 +553,7 @@ export function enteteTrodAngine(donnees: DonneesTrodAngine): { nom: string; pre
 
 // --- Étapes de saisie -------------------------------------------------------------------------------
 
-export type EtapeTrod = 'patient' | 'macisaac' | 'gravite' | 'exclusions' | 'trod' | 'antibiotique' | 'documents'
+export type EtapeTrod = 'patient' | 'macisaac' | 'gravite' | 'exclusions' | 'trod' | 'antibiotique' | 'validation' | 'documents'
 
 export const ETAPES_TROD: { id: EtapeTrod; titre: string }[] = [
   { id: 'patient', titre: 'Le patient' },
@@ -562,5 +562,6 @@ export const ETAPES_TROD: { id: EtapeTrod; titre: string }[] = [
   { id: 'exclusions', titre: 'Critères d’exclusion' },
   { id: 'trod', titre: 'Le TROD' },
   { id: 'antibiotique', titre: 'Antibiotique' },
+  { id: 'validation', titre: 'Validation' },
   { id: 'documents', titre: 'Documents à scanner' },
 ]
