@@ -44,6 +44,8 @@ export type DispositionBon = {
   page: number
   // Cadre du tampon (sous les consignes d'identification de la structure).
   tampon: { x: number; y: number; largeur: number; hauteur: number }
+  // Cadre « Signature du pharmacien » : le tampon y est posé, signé à la main par-dessus.
+  signature: { x: number; y: number; largeur: number; hauteur: number }
   date: Point
   nom: Point
   age: Point
@@ -58,6 +60,7 @@ const X_DOSE = 143
 export const BON_ENFANT: DispositionBon = {
   page: 0,
   tampon: { x: 74, y: 150, largeur: 160, hauteur: 54 },
+  signature: { x: 324, y: 722.6, largeur: 246, hauteur: 62 },
   date: [472, 219.5],
   nom: [220, 270.5],
   age: [166, 296],
@@ -80,6 +83,7 @@ export const BON_ENFANT: DispositionBon = {
 export const BON_ADULTE: DispositionBon = {
   page: 2,
   tampon: { x: 74, y: 152, largeur: 160, hauteur: 46 },
+  signature: { x: 324, y: 733.5, largeur: 246, hauteur: 62 },
   date: [472, 210.5],
   nom: [220, 261.5],
   age: [166, 287],
@@ -94,7 +98,7 @@ export const BON_ADULTE: DispositionBon = {
   doses: {},
 }
 
-// Pose le tampon et, à sa droite, le nom du pharmacien (la signature reste à la main).
+// Pose le tampon (en haut et dans la zone de signature) et, à sa droite, le nom du pharmacien (la signature reste à la main).
 export async function remplirIdentiteBon(
   doc: PDFDocument,
   disposition: DispositionBon,
@@ -103,6 +107,7 @@ export async function remplirIdentiteBon(
 ) {
   const [page] = doc.getPages()
   const { largeur } = await poserTampon(doc, page, disposition.tampon)
+  await poserTampon(doc, page, disposition.signature)
   if (pharmacien) {
     const x = disposition.tampon.x + largeur + 14
     ecrire(page, police, 'Pharmacien :', x, disposition.tampon.y + 20, 8.5)

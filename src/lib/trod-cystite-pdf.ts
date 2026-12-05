@@ -35,6 +35,7 @@ import {
 const BON_CYSTITE: DispositionBon = {
   page: 1,
   tampon: { x: 74, y: 133, largeur: 160, hauteur: 54 },
+  signature: { x: 324, y: 506.5, largeur: 246, hauteur: 62 },
   date: [472, 202.5],
   nom: [220, 253.5],
   age: [166, 279],
