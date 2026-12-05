@@ -161,6 +161,7 @@ export function CadreSaisie({
   index,
   onPrecedent,
   onSuivant,
+  libelleSuivant = 'Suivant',
   surKeyDown,
   children,
 }: {
@@ -177,6 +178,7 @@ export function CadreSaisie({
   index: number
   onPrecedent: () => void
   onSuivant: () => void
+  libelleSuivant?: string
   surKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void
   children: ReactNode
 }) {
@@ -266,7 +268,7 @@ export function CadreSaisie({
             </button>
           ) : (
             <button type="button" onClick={onSuivant} className={`${CLASSE_BOUTON_PRIMAIRE} min-h-14 flex-1`}>
-              Suivant
+              {libelleSuivant}
             </button>
           )}
         </div>

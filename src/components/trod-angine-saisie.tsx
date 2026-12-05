@@ -6,6 +6,7 @@ import { enregistrerTrodAngine } from '@/app/actions/trod-angine'
 import { useHeureEtPharmacien } from '@/lib/use-heure-et-pharmacien'
 import {
   ANTIBIOTIQUES,
+  antibiotiqueDelivre,
   CRITERES_EXCLUSION,
   CRITERES_MAC_ISAAC,
   ETAPES_TROD,
@@ -58,7 +59,8 @@ import {
 const SELECTEUR_FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
 
-const INDEX_DOCUMENTS = ETAPES_TROD.length - 1
+// Les raccourcis « Aller aux documents » passent par la validation (antibiotique, pharmacien).
+const INDEX_VALIDATION = ETAPES_TROD.findIndex((e) => e.id === 'validation')
 
 function sabonnerSansChangement() {
   return () => {}
@@ -241,6 +243,7 @@ export function TrodAngineSaisie({
       index={index}
       onPrecedent={() => aller(index - 1)}
       onSuivant={() => aller(index + 1)}
+      libelleSuivant={etape.id === 'validation' ? 'Aller aux documents' : undefined}
       surKeyDown={surKeyDown}
     >
       {etape.id === 'patient' && <EtapePatient patient={donnees.patient} onChanger={changerPatient} />}
@@ -258,7 +261,7 @@ export function TrodAngineSaisie({
           onMesure={changerLaMesure}
           onBasculer={basculerGravite}
           onPrecision={(v) => modifier((d) => ({ ...d, gravite_precision: v }))}
-          onAllerDocuments={() => aller(INDEX_DOCUMENTS)}
+          onAllerDocuments={() => aller(INDEX_VALIDATION)}
         />
       )}
 
@@ -266,7 +269,7 @@ export function TrodAngineSaisie({
         <EtapeExclusions
           donnees={donnees}
           onBasculer={basculerExclusion}
-          onAllerDocuments={() => aller(INDEX_DOCUMENTS)}
+          onAllerDocuments={() => aller(INDEX_VALIDATION)}
         />
       )}
 
@@ -287,8 +290,8 @@ export function TrodAngineSaisie({
         />
       )}
 
-      {etape.id === 'documents' && (
-        <EtapeDocuments
+      {etape.id === 'validation' && (
+        <EtapeValidation
           donnees={donnees}
           choix={{
             onAllergie: (a) => modifier((d) => changerAllergie(d, a)),
@@ -298,9 +301,11 @@ export function TrodAngineSaisie({
           onAllerTrod={() => aller(ETAPES_TROD.findIndex((e) => e.id === 'trod'))}
           onPointsDivers={(v) => modifier((d) => ({ ...d, points_divers: v }))}
           onPharmacien={(v) => modifier((d) => ({ ...d, pharmacien: v }))}
-          onSortie={(chemin, mode) => void sortiePdf(chemin, mode)}
-          pdfEnCours={pdfEnCours}
         />
+      )}
+
+      {etape.id === 'documents' && (
+        <EtapeDocuments donnees={donnees} onSortie={(chemin, mode) => void sortiePdf(chemin, mode)} pdfEnCours={pdfEnCours} />
       )}
     </CadreSaisie>
   )
@@ -678,12 +683,10 @@ function ChoixAntibiotique({ donnees, onAllergie, onBon, onAntibiotique }: Props
   )
 }
 
-function EtapeDocuments({
+function EtapeValidation({
   donnees,
   onPointsDivers,
   onPharmacien,
-  onSortie,
-  pdfEnCours,
   choix,
   onAllerTrod,
 }: {
@@ -692,17 +695,26 @@ function EtapeDocuments({
   donnees: DonneesTrodAngine
   onPointsDivers: (v: string) => void
   onPharmacien: (v: string) => void
-  onSortie: (chemin: CheminPdf, mode: ModePdf) => void
-  pdfEnCours: { chemin: CheminPdf; mode: ModePdf } | null
 }) {
-  const bon = bonDisponible(donnees)
-
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13.5px] leading-snug text-muted">
-        À scanner pour la Sécurité sociale : le bon de prise en charge de l’antibiotique délivré et l’attestation patient
-        avec le score de Mac Isaac. Ils sont remplis d’après vos réponses, avec le tampon de l’officine.
+        Dernière vérification avant les documents : ils sont remplis d’après vos réponses. Le bouton « Aller aux
+        documents » ouvre l’étape de téléchargement.
       </p>
+
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-[20px] bg-surface p-4 text-[13.5px] shadow-card">
+        <dt className="text-muted">Patient</dt>
+        <dd className="font-semibold text-ink">{`${donnees.patient.nom} ${donnees.patient.prenom}`.trim() || 'Non renseigné'}</dd>
+        <dt className="text-muted">TROD</dt>
+        <dd className="font-semibold text-ink">
+          {donnees.trod === 'positif' ? 'Positif' : donnees.trod === 'negatif' ? 'Négatif' : 'Non renseigné'}
+        </dd>
+        <dt className="text-muted">Antibiotique</dt>
+        <dd className="font-semibold text-ink">
+          {antibiotiqueDelivre(donnees) ? ANTIBIOTIQUES[antibiotiqueDelivre(donnees)!].nom : 'Aucun délivré'}
+        </dd>
+      </dl>
 
       {donnees.trod === 'positif' ? (
         <section className="flex flex-col gap-3 rounded-[20px] bg-surface p-4 shadow-card" aria-labelledby="titre-traitement">
@@ -727,6 +739,27 @@ function EtapeDocuments({
       />
 
       <ChampLigne label="Nom du pharmacien" valeur={donnees.pharmacien} onChanger={onPharmacien} autoComplete="off" />
+    </div>
+  )
+}
+
+function EtapeDocuments({
+  donnees,
+  onSortie,
+  pdfEnCours,
+}: {
+  donnees: DonneesTrodAngine
+  onSortie: (chemin: CheminPdf, mode: ModePdf) => void
+  pdfEnCours: { chemin: CheminPdf; mode: ModePdf } | null
+}) {
+  const bon = bonDisponible(donnees)
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-[13.5px] leading-snug text-muted">
+        À scanner pour la Sécurité sociale : le bon de prise en charge de l’antibiotique délivré et l’attestation patient
+        avec le score de Mac Isaac, remplis avec le tampon de l’officine.
+      </p>
 
       <div className="flex flex-col gap-4 rounded-[20px] bg-surface p-4 shadow-card">
         <h3 className="text-[14.5px] font-bold text-ink">Documents remplis (PDF)</h3>
@@ -753,7 +786,7 @@ function EtapeDocuments({
           enCours={pdfEnCours}
         />
         <p className="text-[12.5px] leading-snug text-muted">
-          Pour modifier un document, corrigez les réponses ci-dessus : il est régénéré à chaque ouverture. Seule la
+          Pour modifier un document, revenez aux étapes précédentes pour corriger les réponses : il est régénéré à chaque ouverture. Seule la
           signature du pharmacien reste à apposer à la main sur le bon.
         </p>
       </div>

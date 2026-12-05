@@ -295,7 +295,7 @@ export function enteteTrodCystite(donnees: DonneesTrodCystite): { nom: string; p
 
 // --- Étapes de saisie -------------------------------------------------------------------------------
 
-export type EtapeCystite = 'patiente' | 'urgences' | 'exclusions' | 'bandelette' | 'antibiotique' | 'documents'
+export type EtapeCystite = 'patiente' | 'urgences' | 'exclusions' | 'bandelette' | 'antibiotique' | 'validation' | 'documents'
 
 export const ETAPES_CYSTITE: { id: EtapeCystite; titre: string }[] = [
   { id: 'patiente', titre: 'La patiente et ses symptômes' },
@@ -303,5 +303,6 @@ export const ETAPES_CYSTITE: { id: EtapeCystite; titre: string }[] = [
   { id: 'exclusions', titre: 'Critères d’exclusion' },
   { id: 'bandelette', titre: 'Bandelette urinaire' },
   { id: 'antibiotique', titre: 'Antibiotique' },
+  { id: 'validation', titre: 'Validation' },
   { id: 'documents', titre: 'Documents à scanner' },
 ]
