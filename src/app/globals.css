@@ -202,8 +202,8 @@ html {
   }
 }
 
-/* Transition de page (View Transitions, activées via experimental.viewTransition
-   dans next.config.ts). Seule la zone de contenu de (app)/layout.tsx est
+/* Transition de page (View Transitions, prises en charge par l'App Router sans
+   configuration). Seule la zone de contenu de (app)/layout.tsx est
    enrobée dans <ViewTransition default="page-transition">, ce qui lui donne
    un view-transition-class "page-transition" ciblé ci-dessous.
 
