@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ACTIONS_SUGGEREES,
-  QUESTIONS_PREVENTION,
-  actionsParTheme,
+  TRANCHES_PREVENTION,
   calculerAge,
-  construireSectionsPrevention,
   donneesPreventionVides,
+  dupliquerPrevention,
   normaliserPrevention,
-  suggestionsPourThemes,
+  planDuBilan,
+  planModele,
   trancheDepuisAge,
+  trancheDuBilan,
 } from '@/lib/prevention'
+import { genererPlanPrevention, genererQuestionnairePrevention } from '@/lib/prevention-pdf'
 
 describe('calculerAge', () => {
   it('compte les années révolues à la date du bilan', () => {
@@ -23,99 +24,59 @@ describe('calculerAge', () => {
 })
 
 describe('trancheDepuisAge', () => {
-  it('reconnaît les 4 tranches du bilan et leurs bornes', () => {
-    expect(trancheDepuisAge(18)).toBe('18-25')
-    expect(trancheDepuisAge(25)).toBe('18-25')
-    expect(trancheDepuisAge(45)).toBe('45-50')
-    expect(trancheDepuisAge(50)).toBe('45-50')
-    expect(trancheDepuisAge(60)).toBe('60-65')
-    expect(trancheDepuisAge(75)).toBe('70-75')
-  })
-  it('renvoie null hors tranche', () => {
-    expect(trancheDepuisAge(17)).toBeNull()
-    expect(trancheDepuisAge(30)).toBeNull()
-    expect(trancheDepuisAge(76)).toBeNull()
-    expect(trancheDepuisAge(null)).toBeNull()
+  it('reconnaît les 4 tranches et leurs bornes', () => {
+    expect([18, 25, 45, 50, 60, 75].map(trancheDepuisAge)).toEqual(['18-25', '18-25', '45-50', '45-50', '60-65', '70-75'])
+    expect([17, 30, 76, null].map(trancheDepuisAge)).toEqual([null, null, null, null])
   })
 })
 
-describe('suggestionsPourThemes', () => {
-  it('ne propose que les thèmes cochés', () => {
-    const s = suggestionsPourThemes(['vaccins'], '60-65')
-    expect(s.length).toBeGreaterThan(0)
-    expect(s.every((a) => a.theme === 'vaccins')).toBe(true)
-  })
-  it('filtre par tranche d’âge', () => {
-    const ids = suggestionsPourThemes(['depistages'], '18-25').map((a) => a.id)
-    expect(ids).toContain('depist-ist')
-    expect(ids).not.toContain('depist-colorectal')
-  })
-  it('hors tranche ou âge inconnu : seulement les actions valables pour tous', () => {
-    for (const tranche of [null] as const) {
-      const s = suggestionsPourThemes(['depistages', 'vaccins'], tranche)
-      expect(s.every((a) => a.tranches === undefined)).toBe(true)
-    }
-  })
-  it('aucun thème : aucune suggestion', () => {
-    expect(suggestionsPourThemes([], '45-50')).toEqual([])
-  })
-  it('les identifiants du catalogue sont uniques', () => {
-    const ids = ACTIONS_SUGGEREES.map((a) => a.id)
-    expect(new Set(ids).size).toBe(ids.length)
-  })
-})
+const bilan = (naissance: string, extra: object = {}) =>
+  normaliserPrevention({ patient: { nom: 'Test', naissance, date: '2026-12-31' }, ...extra })
 
-describe('construireSectionsPrevention', () => {
-  it('couvre les 12 questions une seule fois', () => {
-    const questions = construireSectionsPrevention()
-      .flatMap((s) => s.etapes)
-      .filter((e) => e.type === 'question')
-    expect(questions).toHaveLength(QUESTIONS_PREVENTION.length)
+describe('plan du bilan', () => {
+  it('pré-remplit et fige le plan de la tranche d’âge', () => {
+    const d = bilan('1964-01-01')
+    expect(d.plans['60-65']).toEqual(planModele('60-65'))
+  })
+  it('hors tranche : modèle choisi à la main, sinon aucun plan', () => {
+    expect(planDuBilan(bilan('1990-01-01'))).toBeNull()
+    expect(trancheDuBilan(bilan('1990-01-01', { trancheChoisie: '45-50' }))).toBe('45-50')
+  })
+  it('garde les modifications et ignore les lignes inconnues', () => {
+    const d = bilan('2004-01-01', {
+      plans: { '18-25': { lignes: [{ id: 'bucco', retenue: false, conseils: 'x' }, { id: 'pirate' }], suivi: '' } },
+    })
+    const plan = d.plans['18-25']!
+    expect(plan.lignes.map((l) => l.id)).toEqual(planModele('18-25').lignes.map((l) => l.id))
+    expect(plan.lignes.find((l) => l.id === 'bucco')).toMatchObject({ retenue: false, conseils: 'x' })
+    expect(plan.suivi).toBe('')
   })
 })
 
 describe('normaliserPrevention', () => {
-  it('reconstruit une fiche complète depuis une entrée vide ou invalide', () => {
-    for (const brut of [null, undefined, 'x', 12, [], {}]) {
-      const d = normaliserPrevention(brut)
-      expect(d.reponses).toHaveLength(QUESTIONS_PREVENTION.length)
-      expect(d.objectifs).toHaveLength(3)
-      expect(d.actions).toEqual([])
-    }
+  it('limite à 3 thèmes connus', () => {
+    const d = normaliserPrevention({ questionnaire: { themes: ['violences', 'x', 'tabac', 'alcool', 'sommeil'] } })
+    expect(d.questionnaire.themes).toEqual(['tabac', 'alcool', 'sommeil'])
   })
-  it('tronque les textes, ignore les thèmes inconnus et les actions invalides', () => {
-    const d = normaliserPrevention({
-      patient: { nom: 'x'.repeat(500), naissance: 'pas une date', date: '2026-11-26' },
-      themes: ['vaccins', 'inconnu', 'activite', 'vaccins'],
-      actions: [
-        { id: 'a', theme: 'vaccins', texte: 'ok' },
-        { id: 'a', theme: 'vaccins', texte: 'doublon' },
-        { id: 'b', theme: 'inconnu', texte: 'thème invalide' },
-        { id: 'c', theme: 'libre', texte: '   ' },
-        { id: 'd', theme: 'libre', texte: 'libre ok' },
-      ],
-      reponses: [{ reponse: 'r', note: 'n', extra: 1 }],
-    })
-    expect(d.patient.nom).toHaveLength(200)
-    expect(d.patient.naissance).toBe('')
-    expect(d.themes).toEqual(['activite', 'vaccins'])
-    expect(d.actions.map((a) => a.id)).toEqual(['a', 'd'])
-    expect(d.reponses[0]).toEqual({ reponse: 'r', note: 'n' })
-    expect(d.reponses[1]).toEqual({ reponse: '', note: '' })
+  it('donne une fiche vierge à partir de n’importe quoi', () => {
+    expect(normaliserPrevention(null)).toEqual(donneesPreventionVides())
   })
-  it('est stable : normaliser deux fois donne le même résultat', () => {
-    const vide = donneesPreventionVides()
-    expect(normaliserPrevention(normaliserPrevention(vide))).toEqual(normaliserPrevention(vide))
+  it('la duplication ne garde que l’identité', () => {
+    const d = dupliquerPrevention(bilan('1964-01-01', { opposition: true }))
+    expect(d.patient.nom).toBe('Test')
+    expect(d.plans).toEqual({})
+    expect(d.opposition).toBe(false)
   })
 })
 
-describe('actionsParTheme', () => {
-  it('regroupe par thème avec les actions libres à la fin', () => {
-    const g = actionsParTheme([
-      { id: '1', theme: 'libre', texte: 'a' },
-      { id: '2', theme: 'vaccins', texte: 'b' },
-      { id: '3', theme: 'activite', texte: 'c' },
-    ])
-    expect(g.map((x) => x.theme)).toEqual(['activite', 'vaccins', 'libre'])
+describe('PDF', () => {
+  it('génère le questionnaire et le plan de chaque tranche', async () => {
+    const vide = donneesPreventionVides()
+    expect((await genererQuestionnairePrevention(vide)).length).toBeGreaterThan(1000)
+    expect(await genererPlanPrevention(vide)).toBeNull()
+    for (const trancheChoisie of TRANCHES_PREVENTION) {
+      const pdf = await genererPlanPrevention({ ...vide, trancheChoisie })
+      expect(pdf!.length).toBeGreaterThan(1000)
+    }
   })
 })
