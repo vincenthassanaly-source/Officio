@@ -132,7 +132,7 @@ export function EntretienDetail({
             fiches={fiches}
             segment="prevention"
             libelleNouvelle="Nouveau bilan de prévention"
-            texteVide="Aucun bilan pour l’instant. Un bilan reprend les réponses de la personne aux questions de prévention, les thèmes à travailler et ses objectifs, puis génère le plan personnalisé à imprimer."
+            texteVide="Aucun bilan pour l’instant. Un bilan remplit le questionnaire d’accueil et le plan personnalisé de prévention de la tranche d’âge, à imprimer à la fin."
             titreDuplication="Nouveau bilan (copie l’identité de la personne)"
           />
         )}

@@ -42,6 +42,9 @@ const nextConfig: NextConfig = {
     '/trod-cystite/*/bon': ['./assets/trod/**/*'],
     '/trod-cystite/*/fiche': ['./assets/trod/**/*'],
     '/trod-cystite/*/dossier': ['./assets/trod/**/*'],
+    // Bilan de prévention : modèles officiels du plan et tampon.
+    '/entretiens-pharmaceutiques/*/prevention/*/questionnaire': ['./assets/trod/tampon.png'],
+    '/entretiens-pharmaceutiques/*/prevention/*/plan': ['./assets/prevention/**/*'],
     // Chargement des PDF officiels (section Documents) par une Server Action.
     '/trod': ['./assets/trod/**/*', './assets/trod-angine/documents/**/*'],
   },
